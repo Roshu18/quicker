@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+demo/
+research_notes/
+reports/
+RULES.md
+*.png
+*.zip
+.playwright-mcp/
+docs/

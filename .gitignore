@@ -9,4 +9,6 @@ RULES.md
 *.png
 *.zip
 .playwright-mcp/
-docs/
+docs/*
+!docs/DESKTOP.md
+!docs/BROWSER-LAB.md

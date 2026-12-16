@@ -32,6 +32,10 @@ def start_daemon() -> None:
 
 
 def send_with_autostart(script: str) -> str:
+    if script.strip().lower() == "stop":
+        from quicker.control import stop
+        stop()
+        return "stop requested"
     try:
         return send_script(script)
     except (ConnectionRefusedError, FileNotFoundError):

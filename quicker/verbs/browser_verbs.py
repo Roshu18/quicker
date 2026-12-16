@@ -1,4 +1,4 @@
-import time
+from quicker import control
 
 from quicker.script_parser import Command
 from quicker.session import Session
@@ -69,7 +69,7 @@ def attach_to_app(session: Session, command: Command) -> str:
     session.__dict__["browser"] = Browser(port=port, can_launch=False,
                                           visible_titles=lambda: session.desktop_ui.visible_titles(windows_desktop.find_window(window_title).handle))
     windows_desktop.focus_window(windows_desktop.find_window(title))
-    time.sleep(APP_WAKE_SECONDS)
+    control.sleep(APP_WAKE_SECONDS)
     session.page_snapshots.reset()
     session.page_document_id = ""
     return f"attached to {main_process.name()} on port {port}\n" + observe_page(session, wants_full=True)

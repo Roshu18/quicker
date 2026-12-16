@@ -24,6 +24,8 @@ class Session:
         self.box_snapshots = SnapshotStore(BOX_REF_PREFIX)
         self.page_document_id = ""
         self.target_window_handle = 0
+        self.target_pid = 0
+        self.watch = None
         self.macros: dict[str, str] = load_macros()
 
     @cached_property

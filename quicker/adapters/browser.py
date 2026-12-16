@@ -1,3 +1,4 @@
+from quicker import control
 import json
 import subprocess
 import time
@@ -23,18 +24,35 @@ POLL_INTERVAL_SECONDS = 0.05
 PROBE_TIMEOUT_SECONDS = 3
 PAGE_TARGET_TYPES = ("page", "webview")
 DEVTOOLS_URL_PREFIX = "devtools://"
-SETTLE_SCRIPT = """new Promise(resolve => {
-  const started = performance.now();
-  let lastChange = 0;
-  const observer = new MutationObserver(() => { lastChange = performance.now(); });
-  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  const check = () => {
-    const now = performance.now();
-    const quietAfterChange = lastChange > 0 && now - lastChange > 150;
-    const nothingHappened = lastChange === 0 && now - started > 400;
-    if (quietAfterChange || nothingHappened || now - started > 2500) { observer.disconnect(); resolve(Math.round(now - started)); }
-    else setTimeout(check, 40);
-  };
+# First-change and quiet times in milliseconds. Observe before dispatch so
+# synchronous updates do not pay the entire no-change timeout.
+PROFILES = {"fast": (180, 100), "balanced": (250, 125), "deliberate": (400, 175)}
+SETTLE_SCRIPT = """([first, quiet]) => new Promise(resolve => {
+  const started = performance.now(), state = window.__quickerState;
+  const local = !state?.observer;
+  let last = state?.changed || 0;
+  const observer = local ? new MutationObserver(() => last = performance.now()) : state.observer;
+  if (local) observer.observe(document, {subtree:true,childList:true,attributes:true,characterData:true});
+  function check() {
+    const now = performance.now(), changed = local ? last : state.changed;
+    const left = changed ? quiet - (now-changed) : first - (now-started);
+    if ((left <= 0 && document.readyState !== 'loading') || now-started >= 2500) {
+      observer.disconnect();
+      if (state) { state.observer = null; clearTimeout(state.cleanup); }
+      resolve(now-started);
+    } else setTimeout(check, Math.min(40,Math.max(5,left)));
+  }
+  check();
+})"""
+WAIT_TEXT = """needle => new Promise(resolve => {
+  let timer;
+  const observer = new MutationObserver(check);
+  function finish(found) { clearTimeout(timer); observer.disconnect(); resolve(found); }
+  function check() {
+    if (document.body?.innerText.toLowerCase().includes(needle)) finish(true);
+  }
+  observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
+  timer = setTimeout(() => finish(false), 200);
   check();
 })"""
 SNAPSHOT_SCRIPT = (Path(__file__).parent / "page_snapshot.js").read_text(encoding="utf-8")
@@ -63,14 +81,21 @@ class Browser:
         connection = self.ensure_connection()
         message_id = self.next_message_id
         self.next_message_id += 1
-        connection.send(json.dumps({"id": message_id, "method": method, "params": parameters or {}}))
+        message = json.dumps({"id": message_id, "method": method, "params": parameters or {}})
+        try:
+            connection.send(message)
+        except (OSError, websocket.WebSocketException) as error:
+            # Do not replay a possibly delivered click or keystroke on another tab.
+            self.connection = None
+            connection.close()
+            raise BrowserError("connection lost; check page before retrying") from error
         while True:
             try:
                 reply = json.loads(connection.recv())
-            except websocket.WebSocketTimeoutException as error:
+            except (OSError, ValueError, websocket.WebSocketException) as error:
                 self.connection.close()
                 self.connection = None
-                raise BrowserError(f"{method} got no answer in {CALL_TIMEOUT_SECONDS}s; is the page hidden or busy?") from error
+                raise BrowserError(f"{method} lost its response; inspect page before retrying") from error
             if reply.get("id") == message_id:
                 break
         if "error" in reply:
@@ -90,6 +115,8 @@ class Browser:
             if not self.can_launch:
                 raise BrowserError("the app has no web page to attach to")
             pages = [self.read_json("/json/new?about:blank", method="PUT")]
+        if len(pages) == 1:
+            return pages[0]["webSocketDebuggerUrl"]
         on_screen_titles = set(self.visible_titles())
         return max(pages, key=lambda page: (page.get("title") in on_screen_titles, *page_visibility_rank(page)))["webSocketDebuggerUrl"]
 
@@ -116,7 +143,7 @@ class Browser:
             try:
                 return self.read_json("/json")
             except OSError:
-                time.sleep(POLL_INTERVAL_SECONDS * 4)
+                control.sleep(POLL_INTERVAL_SECONDS * 4)
         raise BrowserError("browser did not start")
 
     def read_json(self, path: str, method: str = "GET"):
@@ -132,23 +159,48 @@ class Browser:
 
     def go_to(self, url: str) -> str:
         url = url if "://" in url or url.startswith("about:") else "https://" + url
-        self.call("Page.navigate", {"url": url})
+        result = self.call("Page.navigate", {"url": url})
+        if result.get("errorText"):
+            raise BrowserError(result["errorText"])
         self.wait_until_loaded()
         return self.evaluate("document.title") or ""
 
     def wait_until_loaded(self) -> None:
         deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
-        time.sleep(POLL_INTERVAL_SECONDS)
+        control.sleep(POLL_INTERVAL_SECONDS)
         while time.monotonic() < deadline:
             if self.evaluate("document.readyState") in ("interactive", "complete"):
                 return
-            time.sleep(POLL_INTERVAL_SECONDS)
+            control.sleep(POLL_INTERVAL_SECONDS)
 
-    def settle(self) -> None:
+        raise BrowserError("page did not load before timeout")
+
+    def settle(self, profile=None) -> None:
+        first, quiet = profile or PROFILES[control.option("speed")]
         try:
-            self.evaluate(SETTLE_SCRIPT)
+            self.evaluate(f"({SETTLE_SCRIPT})([{first},{quiet}])")
         except BrowserError:
             self.wait_until_loaded()
+
+    def wait_text(self, needle: str, timeout=10) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            control.check()
+            try:
+                if self.evaluate(f"({WAIT_TEXT})({json.dumps(needle.lower())})"):
+                    return
+            except BrowserError as error:
+                if "context" not in str(error).lower():
+                    raise
+                control.sleep(.025)
+        raise TimeoutError(f"page did not show {needle!r}")
+
+    def read_value(self, dom_id):
+        expr = "(el => el && el.type !== 'password' ? (el.value ?? el.innerText) : null)"
+        value = self.evaluate(f"{expr}(window.__quickerFind?.({json.dumps(dom_id)}))")
+        if value is None:
+            raise BrowserError("field unavailable; check page")
+        return str(value)
 
     def observe_page(self) -> PageObservation:
         snapshot = self.evaluate(SNAPSHOT_SCRIPT)
@@ -158,21 +210,23 @@ class Browser:
     def click_element(self, dom_id: str) -> None:
         center = self.evaluate(f"window.__quickerCenter && __quickerCenter({json.dumps(dom_id)})")
         if not center:
-            raise BrowserError("element is gone; look again")
-        if center == "clicked":
-            return
+            raise BrowserError("element missing, changed, disabled or covered; inspect page again")
         for event_type in ("mousePressed", "mouseReleased"):
             self.call("Input.dispatchMouseEvent", {"type": event_type, "x": center[0], "y": center[1], "button": "left", "clickCount": 1})
 
     def fill_element(self, dom_id: str, text: str) -> None:
         if not self.evaluate(f"window.__quickerClear && __quickerClear({json.dumps(dom_id)})"):
-            raise BrowserError("element is gone; look again")
+            raise BrowserError("element missing, changed, disabled or covered; inspect page again")
         self.call("Input.insertText", {"text": text})
 
     def insert_text(self, text: str) -> None:
+        control.idle()
+        self.evaluate("window.__quickerBegin?.()")
         self.call("Input.insertText", {"text": text})
 
     def press_key(self, key_name: str) -> None:
+        control.idle()
+        self.evaluate("window.__quickerBegin?.()")
         for event_type in ("keyDown", "keyUp"):
             self.call("Input.dispatchKeyEvent", {"type": event_type, **describe_key(key_name)})
 

@@ -51,7 +51,11 @@ class FramePlan:
 
 
 def to_gray(frame: numpy.ndarray) -> numpy.ndarray:
-    return frame[..., :3].mean(axis=2).astype(numpy.int16)
+    # Preserve exact floor((B+G+R)/3) without allocating a float64 image.
+    gray = numpy.add(frame[..., 0], frame[..., 1], dtype=numpy.int16)
+    gray += frame[..., 2]
+    gray //= 3
+    return gray
 
 
 def find_changed_tiles(previous_gray: numpy.ndarray, current_gray: numpy.ndarray, tile_size: int) -> numpy.ndarray:

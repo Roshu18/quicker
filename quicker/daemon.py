@@ -1,6 +1,9 @@
 import secrets
 import socket
 import sys
+import threading
+import win32event
+from quicker import control
 
 from quicker.adapters.screen_capture import enable_physical_pixel_coordinates
 from quicker.command_runner import CommandRunner
@@ -29,18 +32,26 @@ def receive_all(connection: socket.socket) -> bytes:
 
 def serve() -> None:
     enable_physical_pixel_coordinates()
-    token = create_token()
-    runner = CommandRunner()
     with socket.create_server((HOST, PORT)) as server:
+        # Only the process that obtained the port can publish a new token.
+        token = create_token()
+        runner = CommandRunner()
+        active = win32event.CreateEvent(None,True,False,control.ACTIVE)
+        win32event.ResetEvent(active)
+        threading.Thread(target=control.monitor, args=(active,), daemon=True).start()
         while True:
             connection, _ = server.accept()
             with connection:
-                should_stop = handle_connection(connection, token, runner)
+                try:
+                    connection.settimeout(10)
+                    should_stop = handle_connection(connection, token, runner, active)
+                except (OSError, ValueError):
+                    continue
             if should_stop:
                 return
 
 
-def handle_connection(connection: socket.socket, token: str, runner: CommandRunner) -> bool:
+def handle_connection(connection: socket.socket, token: str, runner: CommandRunner, active=None) -> bool:
     received_token, _, script = receive_all(connection).decode("utf-8", errors="replace").partition("\n")
     if not secrets.compare_digest(received_token.strip(), token):
         connection.sendall(b"!auth: bad token")
@@ -48,7 +59,13 @@ def handle_connection(connection: socket.socket, token: str, runner: CommandRunn
     if script.strip() == STOP_SCRIPT:
         connection.sendall(b"stopped")
         return True
-    connection.sendall(runner.run_script(script).encode("utf-8"))
+    if active is not None:
+        win32event.SetEvent(active)
+    try:
+        connection.sendall(runner.run_script(script).encode("utf-8"))
+    finally:
+        if active is not None:
+            win32event.ResetEvent(active)
     return False
 
 

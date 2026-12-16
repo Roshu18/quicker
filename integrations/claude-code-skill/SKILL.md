@@ -11,7 +11,7 @@ Run commands through the Quicker client. Several commands go in one call, separa
 python "%LOCALAPPDATA%\Programs\Quicker\q.py" "<commands>"
 ```
 
-In Git Bash use `python "$LOCALAPPDATA/Programs/Quicker/q.py" "<commands>"`. For multi-line input, pipe it on stdin with `<<END ... END` text blocks. Run `help` once per session to get the full command sheet (about 600 tokens).
+In Git Bash use `python "$LOCALAPPDATA/Programs/Quicker/q.py" "<commands>"`. For multi-line input, pipe it on stdin with `<<END ... END` text blocks. Run `help` once per session to get the full command sheet (about 900 tokens, in two parts: run the `more <n>` named on its last line for the rest).
 
 ## How to work efficiently
 
@@ -21,6 +21,14 @@ In Git Bash use `python "$LOCALAPPDATA/Programs/Quicker/q.py" "<commands>"`. For
 4. **Call app APIs before the GUI.** Use `apis <words>` and `members <ProgID>`, then `py <<END ... com("Excel.Application") ... END`. Next use `press`/`set` (no mouse). Use clicks last.
 5. **Hidden or missing controls.** In Electron apps (Canva, VS Code, Slack) use `attach <window>` for their DOM. Use `boxes` for UIs drawn on a canvas, and `reveal "<text>"` for items scrolled away in long lists.
 6. Read deltas this way: `+` is new or changed, `-` is removed refs, `=` is unchanged.
+
+## Dialogs
+
+- **File dialogs: use `filepick`.** For any file Open or Save dialog (browser upload, Electron apps such as Claude or VS Code, Office, Notepad), run `filepick <full path>`, or `filepick save <full path>` for a new file. It writes the path into the File name box and presses Open/Save with window messages, so no keystroke can land in another window and the dialog needs no focus. It waits up to 10 s for the dialog to appear and replies `picked ... dialog closed`, or an error saying why the dialog is still open. It never answers a "replace?" or "not found" question: ask the user, then `target <id>` and `press` a button. Prefer it to typing a path or double-clicking through folders.
+- `wins` also lists dialogs, marked `[dialog of <owner id> <owner>]` or `[file dialog of ...]`. `focus` and `target` accept their title or id. `wins!` adds window classes.
+- When the pinned window has a dialog open in front of it, `see`, `focus` and clicks work on that dialog, and the header reads `[<dialog>] dialog <id> of [<owner>]`.
+- `type`, `key` and `paste` refuse with `InputRefused` when a dialog is open but the keys would land in the window behind it (an Electron app can keep focus in its main window while its dialog is open, so Enter could send a chat message). Nothing is sent. Then `focus <dialog id>` and retry, or use `filepick`. Use `type!`, `key!` or `paste!` only when you really mean the window behind the dialog. All of these, with or without `!`, also refuse when the pinned window could not be brought to the front.
+- A `(keys went to dialog [...] in front of pinned [...])` note means the keys went to the dialog, not to the pinned main window.
 
 ## Safety
 

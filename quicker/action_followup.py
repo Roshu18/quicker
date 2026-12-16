@@ -1,3 +1,4 @@
+from quicker import control
 import time
 from enum import Enum
 
@@ -5,9 +6,9 @@ from quicker.script_parser import Command
 from quicker.session import Session, is_browser_ref
 from quicker.verbs import browser_verbs, screen_verbs, vision_verbs
 
-DESKTOP_ACTION_VERBS = {"iclick", "click", "rclick", "dclick", "fill", "type", "paste", "key", "scroll"}
+DESKTOP_ACTION_VERBS = {"iclick", "click", "rclick", "dclick", "fill", "type", "paste", "key", "scroll", "type!", "paste!", "key!"}
 BROWSER_ACTION_VERBS = {"wtype", "wkey", "back"}
-BACKGROUND_ACTION_VERBS = {"press", "set", "reveal"}
+BACKGROUND_ACTION_VERBS = {"press", "set", "reveal", "filepick"}
 TREE_SETTLE_POLL_SECONDS = 0.05
 TREE_SETTLE_MAXIMUM_SECONDS = 1.5
 
@@ -44,7 +45,7 @@ def settle_ui_tree(session: Session) -> None:
     previous = describe_tree(session, window_handle)
     deadline = time.monotonic() + TREE_SETTLE_MAXIMUM_SECONDS
     while time.monotonic() < deadline:
-        time.sleep(TREE_SETTLE_POLL_SECONDS)
+        control.sleep(TREE_SETTLE_POLL_SECONDS)
         current = describe_tree(session, window_handle)
         if current == previous:
             return

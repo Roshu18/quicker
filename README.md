@@ -4,27 +4,31 @@
 
 # Quicker
 
-### Let AI agents use your Windows PC. Fast, cheap and safe.
+### A Skydive-style computer agent for Windows. Open source.
 
-**One tool. Many actions per call. Replies that show only what changed.**
+**Press Ctrl + Space, say or type what you want, and your AI does it on your PC.**
+Works with Claude and any other AI client that supports local MCP.
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-1%20tool-8A2BE2?style=for-the-badge)
-![Tokens](https://img.shields.io/badge/up%20to-50x%20fewer%20tokens-2EA44F?style=for-the-badge)
+![Open source](https://img.shields.io/badge/open-source-2EA44F?style=for-the-badge)
 
 </div>
 
-## <img src="assets/icons/about.svg" width="24" align="top"> What is Quicker?
+> **Not affiliated with OpenAI.** Skydive is OpenAI's computer-use feature for the ChatGPT Mac app. Quicker is an independent project that brings the same kind of experience to Windows, for any AI.
 
-Quicker gives an AI agent eyes and hands on Windows. It can see windows, click, type, run the terminal, drive the browser, and call app APIs like Excel, Word and Electron apps.
+## <img src="assets/icons/about.svg" width="24" align="top"> Why Quicker?
 
-Most computer-use tools send huge tool schemas, run one action per call, and resend the full screen every time. Quicker does the opposite:
+In December 2026, OpenAI launched Skydive: talk to your Mac and ChatGPT operates it in real time. It is fast, but it is **Mac only**, it needs a **Pro or Business Premium** plan, and it works **only with ChatGPT**.
 
-- <img src="assets/icons/feather.svg" width="16"> **Tiny:** one command language, about 600 tokens to learn
-- <img src="assets/icons/layers.svg" width="16"> **Batched:** many actions in a single call
-- <img src="assets/icons/delta.svg" width="16"> **Delta replies:** only what changed comes back
-- <img src="assets/icons/grid.svg" width="16"> **Everything:** desktop apps, browser, Electron apps, terminal, files and COM APIs
+Quicker gives Windows users the same idea, free and open:
+
+- <img src="assets/icons/feather.svg" width="16"> **A panel on a hotkey:** Ctrl + Space opens a small bar from any app. Type or dictate, pick a mode, hand it to your AI.
+- <img src="assets/icons/layers.svg" width="16"> **Fast by design:** many actions per call, and replies that list only what changed on screen.
+- <img src="assets/icons/delta.svg" width="16"> **Guide mode:** your AI can circle, point at or highlight a control, or write an answer card on top of any app.
+- <img src="assets/icons/shield.svg" width="16"> **You stay in control:** Stop, double Esc, mouse takeover, and a review prompt before sensitive actions.
+- <img src="assets/icons/grid.svg" width="16"> **Any AI:** one MCP tool. Use Claude Desktop, Claude Code or any local MCP client.
 
 ```bash
 python q.py "focus calculator; click Seven; click Plus; click Five; click Equals"
@@ -36,42 +40,27 @@ after: [Calculator]
 +6 text Display is 12
 ```
 
-## <img src="assets/icons/chart.svg" width="24" align="top"> Benchmarks
+## <img src="assets/icons/compare.svg" width="24" align="top"> Quicker vs Skydive
 
-Measured against the real `@playwright/mcp` 0.0.86 on the same pages. Tokens counted with `cl100k_base`.
+| | Quicker | OpenAI Skydive |
+|---|:---:|:---:|
+| Platform | **Windows 10 / 11** | macOS 26+ |
+| Price | **Free, open source** | ChatGPT Pro or Business Premium |
+| AI | **Any local MCP client** (Claude and others) | ChatGPT only |
+| Hotkey panel | Ctrl + Space | Control + Space |
+| Voice | Windows dictation (Ctrl + D) | Built in (Command + D) |
+| Modes | Ask / Guide / Act | Guide or act |
+| On-screen pointers, circles, notes | Yes | Yes |
+| Stop, double Esc, mouse takeover | Yes | Yes |
+| Action speed | Deliberate / Balanced / Fast | Deliberate / Balanced / Fast |
+| Review before sensitive actions | Yes, with a 3-second hold | Yes, pauses to review |
+| Custom instructions | `~/.quicker/instructions.md` | In settings |
+| How the AI sees the screen | UI tree, OCR, vision, visual deltas | Live video stream |
+| Runs locally, open code | **Yes** | No |
 
-| Task | Playwright MCP | Quicker | Saving |
-|---|---:|---:|---:|
-| Tool definitions, sent every turn | 5,406 | **635** | 8.5x |
-| First look at a page | 15,869 to 24,051 | **6,426 to 6,529** | 2.5x to 3.7x |
-| Look again, nothing changed | 15,869 to 24,051 | **1** | about 20,000x |
-| Click, then see the result | 15,966 to 24,139 | **467 to 694** | 23x to 52x |
+Skydive's live video and its own real-time model are still faster for reacting to the screen. Quicker's speed comes from doing more per call: one batch can run a whole sequence, and only the changes come back.
 
-More results:
-
-- **Canva editor:** DOM 341 tokens in 0.13 s, UI Automation 342, vision 675, screenshot about 1,196
-- **Code Mode:** a 9-step workflow ran as **1 call** with a 1-token reply
-- **Visual delta:** a changed Calculator result cost **about 15 tokens** instead of 522
-
-The scripts are in [`benchmarks/`](benchmarks/).
-
-## <img src="assets/icons/compare.svg" width="24" align="top"> Quicker vs other tools
-
-| | Quicker | Playwright MCP | Screenshot / desktop MCPs |
-|---|:---:|:---:|:---:|
-| Tools the model must learn | **1** | about 25 | 10 to 20+ |
-| Actions per model call | **many** | one | one |
-| Observation | **changes only** | full tree | full tree or image |
-| Desktop apps | Yes | No | Yes |
-| Browser and Electron apps | Yes | Yes | Partly |
-| Terminal, files, app APIs | Yes | No | Partly |
-| Canvas UIs (OCR and vision) | Yes | No | Screenshot only |
-| Headless, cross-browser, macOS, Linux | Planned | Yes | Varies |
-
-- **Use Playwright MCP** for headless web testing.
-- **Use Quicker** when an agent needs to really use a Windows PC, cheaply and quickly.
-
-## <img src="assets/icons/install.svg" width="24" align="top"> Install
+## <img src="assets/icons/install.svg" width="24" align="top"> Get started
 
 **Needs:** Windows 10 or 11, Python 3.11+, and Chrome or Edge for web commands.
 
@@ -82,24 +71,14 @@ pip install -r requirements.txt
 python q.py help
 ```
 
-- The first call starts a small background service on `127.0.0.1`.
-- It is protected by a random token.
-- Stop it any time with `python q.py __stop__`.
+**Open the panel:** run `quicker_panel.pyw`. After that, **Ctrl + Space** shows or hides it. If that key is taken, Quicker tries Ctrl + Alt + Space. Use the tray icon to bring it back or quit.
 
-## <img src="assets/icons/bot.svg" width="24" align="top"> Use with Claude
+**Connect your AI:** in the panel, open **Settings → Connect an AI** and copy the JSON, TOML or VS Code entry into your client's MCP configuration. Or add it by hand:
 
 <details open>
-<summary><b>Claude Code</b></summary>
+<summary><b>Claude Desktop</b></summary>
 
-- Copy `integrations/claude-code-skill/` to `~/.claude/skills/quicker/`.
-- Or tell any agent that has a shell: *To use the computer, run `python <path>/q.py "<commands>"`. Run `help` once first.*
-
-</details>
-
-<details>
-<summary><b>Claude Desktop (MCP)</b></summary>
-
-Add the one-tool bridge to `%APPDATA%\Claude\claude_desktop_config.json`, then restart Claude Desktop:
+Add to `%APPDATA%\Claude\claude_desktop_config.json`, then restart Claude Desktop:
 
 ```json
 {
@@ -111,6 +90,56 @@ Add the one-tool bridge to `%APPDATA%\Claude\claude_desktop_config.json`, then r
 
 </details>
 
+<details>
+<summary><b>Claude Code</b></summary>
+
+- Run `claude mcp add quicker -- python C:\path\to\quicker\quicker_mcp.py`
+- Or copy `integrations/claude-code-skill/` to `~/.claude/skills/quicker/`, and Claude Code will call `q.py` from its shell.
+
+</details>
+
+The first call starts a small background service on `127.0.0.1`, protected by a random token. Stop it with `python q.py __stop__`.
+
+## <img src="assets/icons/bot.svg" width="24" align="top"> Using the panel
+
+1. Press **Ctrl + Space** and type, or press **Ctrl + D** to dictate.
+2. Pick a mode:
+   - **Ask:** a plain question.
+   - **Guide:** the AI points at what to click, using on-screen drawings.
+   - **Act:** the AI does the work on your desktop.
+3. Pick where it goes: Claude Desktop opens a prefilled chat; any other AI gets the prompt copied to paste.
+4. Watch it work. Press **Stop** or **Esc twice** to cancel. Move your mouse to take over.
+
+Ask your AI things like *"Use Quicker to circle where I should click"* or *"Use Quicker to write the answer on my screen."*
+
+## <img src="assets/icons/chart.svg" width="24" align="top"> Benchmarks
+
+**Tokens,** measured against `@playwright/mcp` 0.0.86 on the same pages, counted with `cl100k_base`:
+
+| Task | Playwright MCP | Quicker | Saving |
+|---|---:|---:|---:|
+| Tool definitions, sent every turn | 5,406 | **635** | 8.5x |
+| First look at a page | 15,869 to 24,051 | **6,426 to 6,529** | 2.5x to 3.7x |
+| Look again, nothing changed | 15,869 to 24,051 | **1** | about 20,000x |
+| Click, then see the result | 15,966 to 24,139 | **467 to 694** | 23x to 52x |
+
+**Browser speed,** warm medians on a local test page, 7 runs each, Playwright MCP 0.0.83:
+
+| Action | Playwright MCP | Quicker |
+|---|---:|---:|
+| Read the page | 17.06 ms | **7.59 ms** |
+| Click | 572.00 ms | **115.47 ms** (Fast) |
+
+**Desktop speed,** synthetic 1080p frames:
+
+| | Before | Now |
+|---|---:|---:|
+| Grayscale frame processing | 76.07 ms | **9.05 ms** |
+| Screen-settle wait, Balanced | | 250 ms |
+| Screen-settle wait, Fast | | 93 ms |
+
+These exclude model thinking time and real-site variability. They come from one PC and one test page each, so they are not a general speed ratio. Re-run them yourself with the scripts in [`benchmarks/`](benchmarks/).
+
 ## <img src="assets/icons/terminal.svg" width="24" align="top"> Commands
 
 | Area | Commands |
@@ -118,33 +147,41 @@ Add the one-tool bridge to `%APPDATA%\Claude\claude_desktop_config.json`, then r
 | Shell and files | `ps` `sh` `cd` `ls` `read` `write` `find` |
 | Windows | `open` `wins` `focus` `target` |
 | Desktop UI | `see` `click` `fill` `type` `paste` `key` `scroll` `press` `set` `reveal` |
-| Seeing | `ocr` `boxes` `shot` `zoom` `marks` |
+| Seeing | `ocr` `boxes` `shot` `zoom` `marks` `watch` |
+| Guide overlays | `answer` `note` `circle` `point` `highlight` `clear` `colors` |
+| Speed | `speed deliberate\|balanced\|fast` `pointer instant\|smooth\|slow` |
 | Web and Electron | `web` `page` `text` `js` `attach` |
 | App APIs | `apis` `members` `py` (Code Mode) |
 | Flow | `wait` `def` `run` `more` |
 
-Run `python q.py help` for the full sheet.
+Run `python q.py help` for the full sheet. Details: [Desktop guide](docs/DESKTOP.md), [Browser waits](docs/BROWSER-LAB.md).
 
-## <img src="assets/icons/shield.svg" width="24" align="top"> Safety
+## <img src="assets/icons/shield.svg" width="24" align="top"> Safety and privacy
 
-- Clicks are refused if the target is covered or has moved.
-- `focus` pins a window, so input never goes to the wrong app.
-- The service listens on localhost only and needs a token.
-- `py` runs Python with your permissions, so use it with care.
+- **Stop anytime:** the Stop button or Esc twice within one second cancels the current batch. Quicker checks between commands, during waits and before input.
+- **You win:** physical mouse or keyboard activity pauses Quicker's input until you have been still for 0.55 s.
+- **Review:** before sending, deleting, overwriting, running code and other sensitive steps, Quicker asks first. Approval unlocks after 3 seconds; no answer in 90 seconds cancels.
+- **Bypass mode:** choose **Allow always** on a review card to stop the prompts. Turn them back on in the panel under **Settings → Review**. Only you can switch this; the AI has no command for it.
+- **Local only:** the service listens on `127.0.0.1` with a token. Watch mode keeps a local cache and does not stream video anywhere.
+- **Action log:** `~/.quicker/actions.jsonl` records command names, outcomes and timings.
+
+The review step uses rules of thumb. It cannot catch every sensitive action or stop prompt injection from on-screen content, so watch what your AI does. `py` runs Python with your account's permissions. Windows dictation may send speech to Microsoft.
 
 ## <img src="assets/icons/alert.svg" width="24" align="top"> Limits
 
-- Windows only for now. macOS, Linux and Android are planned.
-- Admin windows need Quicker to run as admin too.
-- `paste` replaces your clipboard.
+- Windows only for now.
+- No live video feed to the model, unlike Skydive. Watch mode is the closest.
+- Stop cancels Quicker's actions, not your AI's reply. Stop the AI in its own window too.
+- Admin windows need Quicker to run as admin.
+- `paste` and some panel destinations replace your clipboard.
 
 ## <img src="assets/icons/git.svg" width="24" align="top"> Contributing
 
 - Issues and pull requests are welcome.
-- Run the tests with `python -m unittest discover -s tests -t .`
+- Run the tests with `python -m pytest -q`.
 
 <div align="center">
 
-**If Quicker saves you tokens, please give it a star.**
+**If Quicker gives your Windows PC a Skydive-style upgrade, please give it a ⭐ star.**
 
 </div>

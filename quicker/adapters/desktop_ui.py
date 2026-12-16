@@ -1,5 +1,5 @@
+from quicker import control
 import importlib
-import time
 from dataclasses import dataclass
 
 import comtypes
@@ -134,7 +134,7 @@ class DesktopUserInterface:
             except comtypes.COMError:
                 if attempt == QUERY_ATTEMPTS - 1:
                     raise
-                time.sleep(QUERY_RETRY_SECONDS)
+                control.sleep(QUERY_RETRY_SECONDS)
 
     def find_visible_controls(self, window_handle: int):
         root = self.client.ElementFromHandle(window_handle)

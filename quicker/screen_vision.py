@@ -1,4 +1,5 @@
 import math
+from quicker import control
 import time
 from pathlib import Path
 
@@ -91,7 +92,7 @@ class ScreenVision:
         two_back_gray, previous_gray = None, to_gray(capture_bgra(region))
         calm_samples, deadline = 0, time.monotonic() + STILL_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
-            time.sleep(STILL_SAMPLE_SECONDS)
+            control.sleep(STILL_SAMPLE_SECONDS)
             gray = to_gray(capture_bgra(region))
             dirty = find_changed_tiles(previous_gray, gray, tile_size)
             self.remember_flicker(region, dirty, gray, two_back_gray, tile_size)
@@ -102,20 +103,24 @@ class ScreenVision:
         raise TimeoutError("screen kept changing")
 
     def settle(self, region: ScreenRegion) -> float:
+        first, quiet, maximum = {
+            "fast": (.075, .04, .85),
+            "balanced": (SETTLE_FIRST_CHANGE_SECONDS, SETTLE_QUIET_SECONDS, SETTLE_MAXIMUM_SECONDS),
+            "deliberate": (.35, .18, 3),
+        }[control.option("speed")]
         started = time.monotonic()
         previous = coarse_gray(capture_bgra(region))
         has_changed, quiet_since = False, started
-        while (elapsed := time.monotonic() - started) < SETTLE_MAXIMUM_SECONDS:
-            time.sleep(SETTLE_SAMPLE_SECONDS)
+        while time.monotonic() - started < maximum:
+            control.sleep(SETTLE_SAMPLE_SECONDS)
             current = coarse_gray(capture_bgra(region))
             now = time.monotonic()
             if find_changed_tiles(previous, current, SETTLE_TILE_SIZE).sum() > SETTLE_ALLOWED_CHANGED_TILES:
                 has_changed, quiet_since = True, now
             previous = current
-            is_quiet_long_enough = now - quiet_since >= SETTLE_QUIET_SECONDS
-            if is_quiet_long_enough and (has_changed or elapsed >= SETTLE_FIRST_CHANGE_SECONDS):
-                return elapsed
-        return SETTLE_MAXIMUM_SECONDS
+            if now - quiet_since >= quiet and (has_changed or now - started >= first):
+                return now - started
+        return time.monotonic() - started
 
     def remember_flicker(self, region: ScreenRegion, dirty: numpy.ndarray, gray: numpy.ndarray,
                          two_back_gray: numpy.ndarray | None, tile_size: int) -> None:
@@ -128,7 +133,7 @@ class ScreenVision:
     def save(self, image: Image.Image, file_name: str) -> Path:
         self.output_folder.mkdir(parents=True, exist_ok=True)
         path = self.output_folder / file_name
-        image.save(path, optimize=True)
+        image.save(path, compress_level=2 if control.option("speed") == "fast" else 6)
         return path
 
 

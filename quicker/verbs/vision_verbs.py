@@ -57,7 +57,7 @@ def wait_until_still(session: Session, region_arguments: tuple[str, ...]) -> str
 
 
 def observe_boxes(session: Session, region: ScreenRegion) -> list[ObservedElement]:
-    from quicker.visual_elements import Box, detect_boxes, label_boxes
+    from quicker.visual_elements import detect_boxes, label_boxes
     frame = capture_bgra(region)
     gray = cv2_gray(frame)
     text_lines = [(line.text, line_box(line, region)) for line in session.text_reader.read_line_boxes(frame, region)]
@@ -117,7 +117,8 @@ def click_elastic_point(session: Session, command: Command) -> str:
         raise LookupError("take an elastic shot first")
     layout, region, scale = session.elastic_view
     source_x, source_y = layout.to_source(round(int(command.arguments[0]) / scale), round(int(command.arguments[1]) / scale))
-    windows_desktop.bring_target_forward(session.target_window_handle) if session.target_window_handle else None
+    from quicker.verbs.screen_verbs import target_window
+    target_window(session)
     input_device.click_at(region.left + source_x, region.top + source_y)
     return ""
 

@@ -1,6 +1,6 @@
 import ctypes
-import time
 from ctypes import wintypes
+from quicker import control
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -43,10 +43,21 @@ class Input(ctypes.Structure):
 
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.GetForegroundWindow.restype = wintypes.HWND
 
 
-def send_inputs(inputs: list[Input]) -> None:
+def guard():
+    control.idle()
+    expected = getattr(control.local, "expected", None)
+    if expected is not None and (not expected or user32.GetForegroundWindow() != expected):
+        raise RuntimeError("focus changed before input; check the window and try again")
+
+
+def send_inputs(inputs: list[Input], position=None) -> None:
     array = (Input * len(inputs))(*inputs)
+    guard()
+    if position is not None and cursor() != position:
+        raise RuntimeError("pointer moved; click cancelled")
     sent = user32.SendInput(len(inputs), array, ctypes.sizeof(Input))
     if sent != len(inputs):
         raise OSError(f"input blocked ({sent}/{len(inputs)} sent)")
@@ -64,11 +75,31 @@ def key_event(virtual_key: int, scan_code: int, flags: int) -> Input:
     return event
 
 
+def cursor():
+    point = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(point)):
+        raise ctypes.WinError()
+    return point.x, point.y
+
+
+def move_to(x, y):
+    guard()
+    start_x, start_y = cursor()
+    steps = {"instant": 1, "smooth": 9, "slow": 24}[control.option("pointer")]
+    for i in range(1, steps + 1):
+        guard()
+        progress = i / steps
+        if not user32.SetCursorPos(round(start_x + (x-start_x)*progress), round(start_y + (y-start_y)*progress)):
+            raise ctypes.WinError()
+        if i < steps:
+            control.sleep(.014)
+
+
 def click_at(x: int, y: int, button: str = "left", count: int = 1) -> None:
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(CLICK_SETTLE_SECONDS)
+    move_to(x, y)
+    control.sleep({"fast": .005, "balanced": CLICK_SETTLE_SECONDS, "deliberate": .15}[control.option("speed")])
     down, up = (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) if button == "right" else (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-    send_inputs([mouse_event(flag) for _ in range(count) for flag in (down, up)])
+    send_inputs([mouse_event(flag) for _ in range(count) for flag in (down, up)], (x,y))
 
 
 def scroll_wheel(notches: int) -> None:
@@ -76,6 +107,15 @@ def scroll_wheel(notches: int) -> None:
 
 
 def type_text(text: str) -> None:
+    # Bound the uninterruptible SendInput interval without splitting surrogate pairs.
+    chunk = {"deliberate": 5, "balanced": 128, "fast": 512}[control.option("speed")]
+    for index in range(0, len(text), chunk):
+        if index and chunk == 5:
+            control.sleep(.06)
+        send_text(text[index:index+chunk])
+
+
+def send_text(text):
     events: list[Input] = []
     for code_unit in utf16_code_units(text):
         events.append(key_event(0, code_unit, KEYEVENTF_UNICODE))

@@ -1,10 +1,14 @@
+from __future__ import annotations
 import ctypes
-import functools
+import threading
 from ctypes import wintypes
 from dataclasses import dataclass
 
 import mss
-import numpy
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
@@ -51,12 +55,17 @@ def clamp_to_screen(region: ScreenRegion) -> ScreenRegion:
     return ScreenRegion(left, top, right - left, bottom - top)
 
 
-@functools.cache
+_grabbers = threading.local()
+
+
 def shared_screen_grabber() -> mss.MSS:
-    return mss.MSS()
+    if not hasattr(_grabbers, "value"):
+        _grabbers.value = mss.MSS()
+    return _grabbers.value
 
 
 def capture_bgra(region: ScreenRegion) -> numpy.ndarray:
+    import numpy
     grabbed = shared_screen_grabber().grab({"left": region.left, "top": region.top, "width": region.width, "height": region.height})
     return numpy.asarray(grabbed)
 

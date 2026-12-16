@@ -169,8 +169,13 @@ class Browser:
         deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
         control.sleep(POLL_INTERVAL_SECONDS)
         while time.monotonic() < deadline:
-            if self.evaluate("document.readyState") in ("interactive", "complete"):
-                return
+            try:
+                if self.evaluate("document.readyState") in ("interactive", "complete"):
+                    return
+            except BrowserError as error:
+                # The old document can vanish between polls while a navigation commits.
+                if not any(word in str(error).lower() for word in ("navigated", "context", "closed")):
+                    raise
             control.sleep(POLL_INTERVAL_SECONDS)
 
         raise BrowserError("page did not load before timeout")
@@ -207,15 +212,26 @@ class Browser:
         elements = [ObservedElement(stable_key=f"dom{row[0]}", description=row[1], target=row[0]) for row in snapshot["rows"]]
         return PageObservation(document_id=snapshot["document"], title=snapshot["title"], elements=elements)
 
+    def evaluate_visible(self, expression: str):
+        """Evaluate; if the page is hidden (its window is behind others), bring it to the front and retry once."""
+        result = self.evaluate(expression)
+        if result or not self.evaluate("document.hidden"):
+            return result
+        self.call("Page.bringToFront")
+        deadline = time.monotonic() + 1.5
+        while self.evaluate("document.hidden") and time.monotonic() < deadline:
+            control.sleep(.05)
+        return self.evaluate(expression)
+
     def click_element(self, dom_id: str) -> None:
-        center = self.evaluate(f"window.__quickerCenter && __quickerCenter({json.dumps(dom_id)})")
+        center = self.evaluate_visible(f"window.__quickerCenter && __quickerCenter({json.dumps(dom_id)})")
         if not center:
             raise BrowserError("element missing, changed, disabled or covered; inspect page again")
         for event_type in ("mousePressed", "mouseReleased"):
             self.call("Input.dispatchMouseEvent", {"type": event_type, "x": center[0], "y": center[1], "button": "left", "clickCount": 1})
 
     def fill_element(self, dom_id: str, text: str) -> None:
-        if not self.evaluate(f"window.__quickerClear && __quickerClear({json.dumps(dom_id)})"):
+        if not self.evaluate_visible(f"window.__quickerClear && __quickerClear({json.dumps(dom_id)})"):
             raise BrowserError("element missing, changed, disabled or covered; inspect page again")
         self.call("Input.insertText", {"text": text})
 

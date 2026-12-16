@@ -48,7 +48,8 @@ def count(verb):
     state = read()
     if not state or "end" in state:
         return
-    if state["calls"] >= state["limit"]:
+    # Bypass mode ("Allow always") also skips the call-limit prompt.
+    if state["calls"] >= state["limit"] and control.preferences()["review"] != "always":
         try:
             confirm("Quicker call limit reached", "Continue this desktop task for another block of Quicker calls?")
         except Exception:

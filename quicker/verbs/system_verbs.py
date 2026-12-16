@@ -88,6 +88,30 @@ def executable_name(window):
         return ""
 
 
+def start_app_id(name: str) -> str:
+    """AppID of the Start menu app whose name matches best: exact, then prefix, then contains."""
+    import json
+    import subprocess
+
+    try:
+        raw = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout
+        apps = json.loads(raw or "[]")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    apps = [apps] if isinstance(apps, dict) else apps
+    needle = name.casefold().strip()
+    for test in (lambda n: n == needle, lambda n: n.startswith(needle), lambda n: needle in n):
+        found = [a for a in apps if isinstance(a, dict) and test(str(a.get("Name", "")).casefold())]
+        if found:
+            return str(found[0].get("AppID", ""))
+    return ""
+
+
 def open_anything(session: Session, command: Command) -> str:
     target = " ".join(command.arguments)
     if not target:
@@ -100,16 +124,25 @@ def open_anything(session: Session, command: Command) -> str:
         app = False
     # An unresolved launch must never fall through to the previous window.
     session.target_window_handle, session.target_pid = -1, 0
-    windows_desktop.open_target(target)
+    try:
+        windows_desktop.open_target(target)
+    except FileNotFoundError:
+        # Display names such as "calculator" are Start menu apps, not files on the PATH.
+        app_id = start_app_id(target) if app and not any(c in target for c in "\\/:") else ""
+        if not app_id:
+            raise
+        windows_desktop.open_target("shell:AppsFolder\\" + app_id)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         control.sleep(.045)
-        candidates = []
+        candidates, fresh = [], []
         for window in windows_desktop.list_windows():
             if before.get(window.handle) == window.title:
                 continue
             if not windows_desktop.is_shown(window.handle):
                 continue
+            if window.handle not in before:
+                fresh.append(window)
             if app:
                 matches = executable_name(window) == name.stem.casefold()
             elif url:
@@ -118,6 +151,10 @@ def open_anything(session: Session, command: Command) -> str:
                 matches = bool(name.stem) and name.stem.casefold() in window.title.casefold()
             if matches:
                 candidates.append(window)
+        # Launchers such as calc.exe hand off to another process (CalculatorApp in ApplicationFrameHost),
+        # so the executable name never matches. Accept one brand-new window that already has the focus.
+        if app and not candidates and len(fresh) == 1 and windows_desktop.foreground_window().handle == fresh[0].handle:
+            candidates = fresh
         if len(candidates) > 1:
             break
         if candidates:

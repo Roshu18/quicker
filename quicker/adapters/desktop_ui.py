@@ -117,6 +117,7 @@ class DesktopUserInterface:
 
     def read_text_at(self, point: ScreenPoint) -> str:
         element = self.client.ElementFromPoint(automation.tagPOINT(point.x, point.y))
+        hit = element
         walker = self.client.ControlViewWalker
         for _ in range(HIT_TEST_ANCESTOR_DEPTH):
             if element is None:
@@ -125,6 +126,10 @@ class DesktopUserInterface:
             if text:
                 return text
             element = walker.GetParentElement(element)
+        # Read-only labels (Calculator's "Display is 99") expose their text only as the name.
+        name = hit.CurrentName if hit is not None else ""
+        if name:
+            return name
         raise LookupError("no readable text there")
 
     def find_visible_controls_with_retry(self, window_handle: int):

@@ -48,8 +48,14 @@ def type_into_page(session: Session, command: Command) -> str:
 
 
 def go_back(session: Session, _: Command) -> str:
-    session.browser.evaluate("history.back()")
-    session.browser.wait_until_loaded()
+    # Navigate through DevTools: evaluating history.back() fails when the page unloads mid-reply.
+    browser = session.browser
+    history = browser.call("Page.getNavigationHistory")
+    index = history.get("currentIndex", 0)
+    if index < 1:
+        raise ValueError("no earlier page in this tab")
+    browser.call("Page.navigateToHistoryEntry", {"entryId": history["entries"][index - 1]["id"]})
+    browser.wait_until_loaded()
     return ""
 
 

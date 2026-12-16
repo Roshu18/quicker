@@ -28,9 +28,10 @@ def describe_com_members(_: Session, command: Command) -> str:
 
 
 def quit_if_application(com_object) -> None:
+    # comtypes raises NameError for a member the object lacks (WScript.Shell has no Quit).
     try:
         com_object.Quit()
-    except (AttributeError, COMError):
+    except (AttributeError, NameError, COMError):
         return
 
 
@@ -51,7 +52,8 @@ def background_point(session: Session, window_handle: int, ref_or_text: str):
 
 
 def press(session: Session, command: Command) -> str:
-    control_patterns.press_element(live_element(session, command.arguments[0]))
+    # A control name may be several words: press Open history flyout.
+    control_patterns.press_element(live_element(session, " ".join(command.arguments).strip('"')))
     return ""
 
 

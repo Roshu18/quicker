@@ -18,7 +18,8 @@ class Watch:
         self.snapshot = None
         self.changes = deque(maxlen=12)
         self.error = ""
-        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.samples = 0
+        self.thread =threading.Thread(target=self.run, daemon=True)
 
     def invalidate(self):
         with self.lock:
@@ -39,6 +40,15 @@ class Watch:
         return None
 
     def read(self):
+        # Let at least one full sample finish after the caller's last action (about 0.33 s per cycle).
+        with self.lock:
+            target = self.samples + 2
+        deadline = time.monotonic() + 0.8
+        while time.monotonic() < deadline and not self.closed.is_set():
+            with self.lock:
+                if self.samples >= target:
+                    break
+            time.sleep(0.02)
         with self.lock:
             lines = list(self.changes)
             self.changes.clear()
@@ -76,11 +86,15 @@ class Watch:
                         previous = handle, region, gray
                     elements = ui.observe_window(handle)
                     with self.lock:
-                        if self.epoch == epoch and windows.user32.GetForegroundWindow() == handle:
+                        foreground = windows.user32.GetForegroundWindow() == handle
+                        # The epoch only guards the UI cache. A changed region is real even if an action
+                        # invalidated the cache meanwhile; dropping it lost changes caused by actions.
+                        if line and foreground:
+                            self.changes.append(f"{start:.2f} win {handle} zoom {line}")
+                        if self.epoch == epoch and foreground:
                             self.snapshot = (handle, start, elements)
                             self.error = ""
-                            if line:
-                                self.changes.append(f"{start:.2f} win {handle} zoom {line}")
+                        self.samples += 1
                 except Exception as exc:
                     self.invalidate()
                     self.error = str(exc)

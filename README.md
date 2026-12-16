@@ -26,7 +26,8 @@ In December 2026, OpenAI launched Skydive: talk to your Mac and ChatGPT operates
 Quicker gives Windows users the same idea, free and open:
 
 - <img src="assets/icons/feather.svg" width="16"> **A panel on a hotkey:** Ctrl + Space opens a small bar from any app. Type or dictate, press Enter, and Claude Code runs the task in the background. No chat window, no copy and paste.
-- <img src="assets/icons/bot.svg" width="16"> **Auto mode:** Quicker answers questions and acts when the request needs your PC. Typical tasks finish in about 15 seconds.
+- <img src="assets/icons/bot.svg" width="16"> **Auto mode:** Quicker answers questions and acts when the request needs your PC.
+- <img src="assets/icons/delta.svg" width="16"> **Gets faster as you use it:** Claude Code stays warm between tasks, and a task that worked replays its saved steps next time with no model call (about 1.5 s instead of 15 s).
 - <img src="assets/icons/layers.svg" width="16"> **Fast by design:** many actions per call, and replies that list only what changed on screen.
 - <img src="assets/icons/delta.svg" width="16"> **Guide mode:** your AI can circle, point at or highlight a control, or write an answer card on top of any app.
 - <img src="assets/icons/shield.svg" width="16"> **You stay in control:** Stop, double Esc, mouse takeover, and a review prompt before sensitive actions.
@@ -150,7 +151,28 @@ Ask your AI things like *"Use Quicker to circle where I should click"* or *"Use 
 | Screen-settle wait, Balanced | | 250 ms |
 | Screen-settle wait, Fast | | 93 ms |
 
-These exclude model thinking time and real-site variability. They come from one PC and one test page each, so they are not a general speed ratio. Re-run them yourself with the scripts in [`benchmarks/`](benchmarks/).
+**Whole panel task,** "open Calculator and work out 6 × 7", start to finish:
+
+| How it runs | Time |
+|---|---:|
+| Fresh Claude Code run for each task | 15.3 s |
+| Warm Claude Code session | **8.2 s** |
+| Replay of saved steps (no model call) | **1.5 s** |
+
+**Live waits:** `wait page change` woke when the page changed, with no measurable delay on a 1,000 ms test.
+
+These exclude real-site variability and come from one PC, so they are not a general speed ratio. Re-run them yourself with the scripts in [`benchmarks/`](benchmarks/) and the `stats` command.
+
+## <img src="assets/icons/layers.svg" width="24" align="top"> Live mode
+
+Most of an agent's time goes into model turns, not clicks. Quicker cuts the number of turns:
+
+- **See and act in one turn:** screenshots (`shot`, `zoom`, `marks`, `wshot`) come back inside the MCP reply as images, so the model doesn't spend a turn opening a file.
+- **Event-driven waits:** `wait page change`, `wait page "<text>"`, `wait value <css> >= 10`, `wait screen change [x y w h]` return the moment something changes.
+- **Reflexes:** the model writes a small Python policy once (`reflex <name> <<END def tick(state): ... END`), and `reflex run <name> [seconds] [rate <n>]` runs it locally with a time limit, an actions-per-second cap and Stop at any time. Good for typing games, puzzles and repetitive steps.
+- **Drawing:** `wdraw <css> x y x y / ...` draws on a web canvas through DevTools, even while the window is covered; `drag x y x y ...` drags on the desktop.
+- **Real keystrokes:** `type` sends real key presses for keyboard characters, so web apps that check keys (typing tests, games) see normal typing.
+- **Timing:** every command's time is logged; `stats` shows p50/p95 per command.
 
 ## <img src="assets/icons/terminal.svg" width="24" align="top"> Commands
 
@@ -162,9 +184,10 @@ These exclude model thinking time and real-site variability. They come from one 
 | Seeing | `ocr` `boxes` `shot` `zoom` `marks` `watch` |
 | Guide overlays | `answer` `note` `circle` `point` `highlight` `clear` `colors` |
 | Speed | `speed deliberate\|balanced\|fast` `pointer instant\|smooth\|slow` |
-| Web and Electron | `web` `page` `text` `js` `attach` |
+| Web and Electron | `web` `page` `text` `js` `attach` `wshot` `wdraw` |
+| Drawing | `drag` `wdraw` |
 | App APIs | `apis` `members` `py` (Code Mode) |
-| Flow | `wait` `def` `run` `more` |
+| Flow | `wait` `def` `run` `more` `reflex` `stats` |
 
 Run `python q.py help` for the full sheet. Details: [Desktop guide](docs/DESKTOP.md), [Browser waits](docs/BROWSER-LAB.md).
 
@@ -183,16 +206,16 @@ The review step uses rules of thumb. It cannot catch every sensitive action or s
 ## <img src="assets/icons/alert.svg" width="24" align="top"> Limits
 
 - Windows only for now.
-- No live video feed to the model, unlike Skydive. Watch mode is the closest.
+- No live video feed to the model, unlike Skydive. Watch mode, live waits and reflexes are the closest.
+- A model turn still takes about a second, so pure look-think-act loops can't match Skydive's reaction time; reflexes cover the fast parts.
 - Stop ends panel tasks and Quicker's actions. For a chat in another AI app, stop the AI in its own window too.
-- Each task starts a fresh Claude Code run, so it doesn't remember earlier tasks.
+- Quicker runs one batch at a time; other clients wait up to 30 s, then get "busy".
 - Admin windows need Quicker to run as admin.
 - `paste` and some panel destinations replace your clipboard.
 
 ## <img src="assets/icons/git.svg" width="24" align="top"> Contributing
 
 - Issues and pull requests are welcome.
-- Run the tests with `python -m pytest -q`.
 
 <div align="center">
 

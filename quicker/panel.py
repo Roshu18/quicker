@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
 )
 from quicker import control, meter
-from quicker.assistant import listen, handoff, mcp_config, run_task
+from quicker.assistant import listen, handoff, mcp_config, run_task, prewarm
 from quicker.panel_art import Action, QSS, icon
 
 USER = ctypes.windll.user32
@@ -211,6 +211,9 @@ class Panel(QWidget):
             self.clock = QTimer(self)
             self.clock.timeout.connect(self.tick)
             background(hotkey, self.events)
+            if self.opts.get("destination") == "Claude Code":
+                # Start Claude Code now so the first task skips the cold start.
+                background(prewarm, self.opts.get("model", "default"))
 
     def paintEvent(self, event):
         # Avoid blurring the full composer on each caret blink.
@@ -582,6 +585,7 @@ class Panel(QWidget):
         choices.extend(
             [
                 ("Clear drawings", "clear", self.clear),
+                ("Forget saved tasks", "undo", self.forget_tasks),
                 ("Stop Quicker actions", "stop", self.stop),
                 None,
                 ("Connect an AI", "connect", lambda: self.navigate("connect")),
@@ -718,12 +722,16 @@ class Panel(QWidget):
                 self.info(text, 600)
             elif kind == "thinking":
                 self.info(text, 600)
+            elif kind in ("replayed", "timing"):
+                self.finished_note = text
             elif kind == "done":
                 meter.finish()
                 # Claude normally replies with Quicker's answer card; show the final text if it did not.
                 if text and not self.answered:
                     self.show_answer(text)
-                self.info("Done", 4)
+                note = getattr(self, "finished_note", "")
+                self.info(note if note.startswith("Done") else f"Done in {note}" if note else "Done", 5)
+                self.finished_note = ""
             elif kind == "failed":
                 meter.finish()
                 self.info(text[:150] or "Stopped", 8)
@@ -745,8 +753,10 @@ class Panel(QWidget):
         if self.hold > now or self.mic:
             return
         if active and not (state and "end" not in state):
-            if self.status.text() != "Working…" or not self.status.isVisible():
-                self.info("Working…", 0)
+            # The daemon is busy, but not with a task from this panel: say so instead of "Working…".
+            busy = "Your task is waiting: another app is using Quicker" if self.task else "Another app is using Quicker"
+            if self.status.text() != busy or not self.status.isVisible():
+                self.info(busy, 0)
         elif running and self.page == "composer":
             calls, limit = state["calls"], state["limit"]
             self.info(
@@ -828,6 +838,12 @@ class Panel(QWidget):
             self.events.put((None, "notice", "Drawings cleared" if result == "ok" else result))
 
         background(run)
+
+    def forget_tasks(self):
+        from quicker import fastlane
+
+        fastlane.save_skills({})
+        self.info("Saved tasks cleared. Next runs ask Claude again.")
 
     def stop(self):
         self.mute()

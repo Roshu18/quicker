@@ -23,6 +23,10 @@ SETTLE_QUIET_SECONDS = 0.08
 SETTLE_ALLOWED_CHANGED_TILES = 1
 SETTLE_DOWNSAMPLE_STEP = 4
 SETTLE_TILE_SIZE = 12
+# wait screen change: same coarse tiles as the watcher (16 coarse pixels = 64 screen pixels), sampled as fast as
+# capture allows with a short pause, so a change is seen within about one capture (~20-60 ms).
+CHANGE_TILE_SIZE = 16
+CHANGE_SAMPLE_SECONDS = 0.015
 
 
 def model_tokens(width: int, height: int) -> int:
@@ -101,6 +105,24 @@ class ScreenVision:
                 return ""
             two_back_gray, previous_gray = previous_gray, gray
         raise TimeoutError("screen kept changing")
+
+    def wait_change(self, region: ScreenRegion, timeout: float, min_tiles: int = 1) -> tuple[float, tuple[int, int, int, int]]:
+        """Block until pixels in the region change. Returns milliseconds waited and the changed box (x y w h)."""
+        started = time.monotonic()
+        baseline = coarse_gray(capture_bgra(region))
+        while True:
+            control.sleep(CHANGE_SAMPLE_SECONDS)
+            current = coarse_gray(capture_bgra(region))
+            rows, cols = find_changed_tiles(baseline, current, CHANGE_TILE_SIZE).nonzero()
+            if len(rows) >= min_tiles:
+                cell = CHANGE_TILE_SIZE * SETTLE_DOWNSAMPLE_STEP
+                x, y = int(cols.min()) * cell, int(rows.min()) * cell
+                right = min(region.width, (int(cols.max()) + 1) * cell)
+                bottom = min(region.height, (int(rows.max()) + 1) * cell)
+                return (time.monotonic() - started) * 1000, (region.left + x, region.top + y, right - x, bottom - y)
+            # Keep comparing with the first frame, so a slow fade still counts once it crosses the threshold.
+            if time.monotonic() - started >= timeout:
+                raise TimeoutError("screen did not change")
 
     def settle(self, region: ScreenRegion) -> float:
         first, quiet, maximum = {

@@ -26,7 +26,9 @@ class Session:
         self.target_window_handle = 0
         self.target_pid = 0
         self.watch = None
+        self.notes: list[str] = []
         self.macros: dict[str, str] = load_macros()
+        self.reflexes: dict[str, str] = {}
 
     @cached_property
     def desktop_ui(self):

@@ -1,8 +1,9 @@
 import contextlib
 import io
+import sys
 import traceback
 import time
-from quicker import control, review, meter
+from quicker import control, review, meter, reflex
 from quicker.verbs import guide
 
 from quicker.action_followup import Surface, look_after, settle, surface_acted_on
@@ -13,6 +14,7 @@ from quicker.verbs import browser_verbs, screen_verbs, software_verbs, system_ve
 
 MAX_MACRO_DEPTH = 5
 AGENT_CODE_NAME = "<agent>"
+STOP_CHECK_SECONDS = 0.05
 SUCCESS_REPLY = "ok"
 
 CHEAT_SHEET = """quicker: one call = many cmds split by ; (stops at first error). Silent cmds = success.
@@ -36,12 +38,25 @@ SEE   ocr (screen text as clickable o<ref> lines, delta) | ocr! | click "<text>"
       elastic (screenshot with empty space cut out, native-res text; often 2-5x fewer tokens) | iclick <x y> on it
       shot (image of target window: 1st full, then only changed regions, = if none) | shot! | shot screen
       zoom <x y w h> (sharp crop) | marks (image with ref labels) | add <x y w h> to shot/ocr for a region
+      Over MCP these images come back inline in the same reply (no file read needed); the path stays for q.py.
 APP   attach <window> [restart] (DOM of an Electron app or Chrome: page/click w<ref> then work on it) | detach
 WEB   web <url> (own Chrome) | page (delta) | page! | text | js <expr> | back
       For a known result use click w3; wait page "expected new text"; page (event-driven).
       click w<ref> | fill w<ref> <text> | wtype <text> | wkey enter|tab|esc|down
-WAIT  wait win|page|see <text> (polls up to 10s; win also sees dialogs) | wait still | wait <sec> (rarely needed)
+      wdraw <css> x y x y / x y ... (draw on an element, 0-1000 across it; works while covered)
+      wshot <css> [width] (small JPEG of one element, e.g. a canvas; works while covered)
+DRAW  drag x1 y1 x2 y2 ... / x y ... (hold left button along screen points; / lifts the pen)
+WAIT  wait win|page|see <text> (10s; "quoted text" 30 sets the timeout; win also sees dialogs) | wait still | wait <sec>
+      Event-driven, wake on the change itself (Stop ends any wait; max 120s):
+      wait page change [sec] (next DOM change) | wait screen change [x y w h] [sec] (pixels; replies zoom x y w h)
+      wait value <css> ==|!=|has|!has|>|<|>=|<= <value> [sec] (field value or element text, e.g. #score >= 10)
+LOOP  reflex <name> <<END def tick(state): ... END = a policy run locally in a loop, no model turn per step
+      reflex run <name> [sec] [rate <n>] (review shows the code; default 120s max 1800, 10 actions/s max 30)
+      in it: look("<observe cmds>") | act("<input cmds>", pre=lambda: <re-check fresh state>) | q() | sleep()
+      done("why") | state dict | setup(state) once. No py/ps/sh/js/write/open/run. Stop or Esc Esc ends it at once.
+      Ends with one line: why it stopped, ticks, actions, seconds. reflex list | reflex stop (same as stop)
 MORE  more <n> (rest of cut output) | def <name> "<script with $1 $2>" | run <name> [args] | macros
+      stats [n] (p50/p95 ms per verb and per batch from the local log)
 APIS  apis <words> [com|url|app|cli] (search 2k+ app APIs on this PC) | members <ProgID> [filter]
       reveal "<text>" (find an item scrolled out of a long list, realize it, scroll it into view)
       press <ref|text> (invoke button/toggle/select, no mouse, works behind other windows) | set <ref> <text>
@@ -59,9 +74,10 @@ class CommandRunner:
                       "rules": self.rules,
                       "help": self.show_help, "more": self.show_more, "def": self.define_macro,
                       "run": self.run_macro, "macros": self.list_macros, "py": self.run_python,
-                      "done": self.finish_quietly}
+                      "done": self.finish_quietly, "reflex": self.run_reflex, "stats": review.stats}
         self.macro_depth = 0
         self.depth = 0
+        self.batch_size = 0
 
     def rules(self, *_):
         path = control.HOME / "instructions.md"
@@ -71,11 +87,21 @@ class CommandRunner:
         if not self.depth:
             control.begin()
         self.depth += 1
+        started = time.monotonic()
+        if self.depth == 1:
+            self.batch_size = 0
+        reply = None
         try:
-            return self.execute(script)
+            reply = self.execute(script)
+            return reply
         except Exception as error:
-            return f"!{type(error).__name__}: {error}"
+            reply = f"!{type(error).__name__}: {error}"
+            return reply
         finally:
+            if self.depth == 1:
+                failed = reply is None or reply.startswith("!") or "\n!" in reply
+                with contextlib.suppress(OSError):
+                    review.audit_batch(self.batch_size, "failed" if failed else "ok", started)
             self.depth -= 1
 
     def execute(self, script):
@@ -84,6 +110,8 @@ class CommandRunner:
         except ScriptSyntaxError as error:
             return f"!syntax: {error}"
         outputs: list[str] = []
+        if self.depth == 1:
+            self.batch_size = len(commands)
         if commands and self.depth == 1:
             meter.count(commands[0].verb if commands[0].verb in self.verbs else "unknown")
         last_surface = Surface.NONE
@@ -92,16 +120,19 @@ class CommandRunner:
             try:
                 control.check()
                 control.local.expected = None
+                self.session.notes.clear()
                 from quicker.adapters import windows_desktop
                 original = windows_desktop.user32.GetForegroundWindow()
                 if control.option("review") != "always" and (reason := review.reason(self.session, command)):
-                    review.confirm(reason, command.raw_text)
+                    review.confirm(reason, review.details(self.session, command))
                 if command.verb.rstrip("!") in review.INPUT:
                     control.idle()
+                    # Web input goes through DevTools, so only desktop input depends on the foreground window.
                     if (not self.session.target_window_handle and command.verb not in ("open", "focus")
+                            and surface_acted_on(command) is not Surface.PAGE
                             and windows_desktop.user32.GetForegroundWindow() != original):
                         raise RuntimeError("foreground changed; verify the window and retry")
-                output = self.run_command(command)
+                output = self.with_notes(self.run_command(command))
                 if command.verb == "answer":
                     meter.finish()
                 status = "executed"
@@ -109,11 +140,12 @@ class CommandRunner:
                 last_surface = surface_acted_on(command)
                 if self.session.watch and last_surface is not Surface.NONE:
                     self.session.watch.invalidate()
-                # A declared page postcondition replaces the generic quiet delay.
+                # A declared page postcondition replaces the generic quiet delay. "wait page change" is not one:
+                # it waits for the next change after this action's own changes have settled.
                 following = commands[index] if index < len(commands) else None
                 expects_page = (last_surface is Surface.PAGE and following and following.verb == "wait"
-                                and len(following.arguments) > 1 and following.arguments[0] == "page"
-                                and any(following.arguments[1:]))
+                                and len(following.arguments) > 1 and following.arguments[0] in ("page", "value")
+                                and any(following.arguments[1:]) and following.arguments[1:2] != ("change",))
                 if not expects_page:
                     settle(self.session, last_surface)
                 control.check()
@@ -124,20 +156,43 @@ class CommandRunner:
             finally:
                 review.audit(command, status, started)
             if output:
-                outputs.append(self.session.budget.fit(output))
+                outputs.append(self.fit(output))
         if last_surface is not Surface.NONE:
-            outputs.append(self.session.budget.fit(look_after(self.session, last_surface)))
+            self.session.notes.clear()
+            outputs.append(self.fit(self.with_notes(look_after(self.session, last_surface))))
         return "\n".join(outputs) if outputs else SUCCESS_REPLY
+
+    def fit(self, output: str) -> str:
+        # Only the reply to the model is budgeted; q() inside py and nested macros get the full text.
+        return self.session.budget.fit(output) if self.depth <= 1 else output
+
+    def with_notes(self, output: str) -> str:
+        notes, self.session.notes[:] = list(self.session.notes), []
+        return "\n".join(part for part in (output, *notes) if part)
+
+    def run_nested(self, script: str) -> str:
+        output = self.run_script(script)
+        control.check()  # Stop must end a py loop, not just make each q() call return an error string
+        return output
 
     def run_python(self, session: Session, command: Command) -> str:
         printed = io.StringIO()
-        namespace = {"q": self.run_script, "session": session, "com": create_object, "members": list_members}
+        namespace = {"q": self.run_nested, "session": session, "com": create_object, "members": list_members,
+                     "sleep": control.sleep}
+        previous_trace = sys.gettrace()
         try:
             with contextlib.redirect_stdout(printed):
-                exec(compile(command.rest_after_verb(), AGENT_CODE_NAME, "exec"), namespace)
+                sys.settrace(stop_checker())
+                try:
+                    exec(compile(command.rest_after_verb(), AGENT_CODE_NAME, "exec"), namespace)
+                finally:
+                    sys.settrace(previous_trace)
         except Exception as error:
             raise RuntimeError(f"line {agent_code_line(error)}: {type(error).__name__}: {error}\n{printed.getvalue()}".rstrip()) from error
         return printed.getvalue().rstrip()
+
+    def run_reflex(self, session: Session, command: Command) -> str:
+        return reflex.handle(self, session, command)
 
     def finish_quietly(self, _: Session, __: Command) -> str:
         return ""
@@ -176,6 +231,20 @@ class CommandRunner:
         if output.startswith("!") or "\n!" in output:
             raise RuntimeError(output)
         return "" if output == SUCCESS_REPLY else output
+
+
+def stop_checker():
+    """Trace only the agent's own lines, so Stop also ends py loops that never call q()."""
+    last = time.monotonic()
+
+    def line(frame, event, _):
+        nonlocal last
+        if event == "line" and time.monotonic() - last >= STOP_CHECK_SECONDS:
+            last = time.monotonic()
+            control.check()
+        return line
+
+    return lambda frame, event, _: line if frame.f_code.co_filename == AGENT_CODE_NAME else None
 
 
 def agent_code_line(error: Exception) -> int:

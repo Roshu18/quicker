@@ -12,3 +12,5 @@ RULES.md
 docs/*
 !docs/DESKTOP.md
 !docs/BROWSER-LAB.md
+tests/
+.pytest_cache/

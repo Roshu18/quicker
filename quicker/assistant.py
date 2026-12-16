@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -67,11 +68,13 @@ def claude_executable():
 
 
 def claude_command(prompt, model="default"):
+    """prompt=None builds a warm session that reads tasks from stdin as stream-json messages."""
     exe = claude_executable()
     if not exe:
         raise FileNotFoundError("Claude Code is not installed. Install it, or pick another destination.")
+    head = [exe, "-p", prompt] if prompt is not None else [exe, "-p", "--input-format", "stream-json"]
     command = [
-        exe, "-p", prompt,
+        *head,
         "--output-format", "stream-json", "--verbose",
         # Only Quicker is loaded and allowed, so a run cannot use other tools or connectors.
         "--mcp-config", mcp_config("JSON"), "--strict-mcp-config",
@@ -102,8 +105,78 @@ def describe_event(event):
     return None
 
 
+SESSION = None
+
+
+def warm_session():
+    global SESSION
+    if SESSION is None:
+        import atexit
+        from quicker.fastlane import WarmSession
+
+        SESSION = WarmSession(lambda model: claude_command(None, model))
+        atexit.register(SESSION.stop)  # never leave Claude Code running after the panel quits
+    return SESSION
+
+
+def prewarm(model="default"):
+    """Start Claude Code ahead of the first task (called when the panel opens)."""
+    try:
+        if claude_executable():
+            warm_session().start(model)
+    except OSError:
+        pass
+
+
 def run_task(events, cancelled, mode, text, model="default"):
-    """Run one panel task with Claude Code in the background and report progress as events."""
+    """Run one panel task: replay saved steps if possible, else ask the warm Claude Code session."""
+    from quicker import fastlane
+
+    if not claude_executable():
+        events.put((cancelled, "failed", "Claude Code is not installed. Install it, or pick another destination."))
+        events.put((cancelled, "ended", ""))
+        return
+    started = time.monotonic()
+    try:
+        from q import send_with_autostart
+
+        if fastlane.replay(mode, text, send_with_autostart, events, cancelled):
+            # The saved steps already showed their own answer card, so "done" carries no text.
+            events.put((cancelled, "replayed", f"Done from saved steps in {time.monotonic() - started:.1f}s"))
+            events.put((cancelled, "done", ""))
+            return
+        session = warm_session()
+        session.start(model)
+
+        def watch_cancel():
+            cancelled.wait()
+            session.stop()
+
+        threading.Thread(target=watch_cancel, daemon=True).start()
+        events.put((cancelled, "step", "Working…"))
+
+        def on_event(event):
+            described = describe_event(event)
+            if described and described[0] not in ("done", "failed"):
+                events.put((cancelled, *described))
+
+        outcome = session.ask(prompt_for(mode, text), on_event, cancelled)
+        if outcome["kind"] == "done":
+            if not outcome["errors"]:
+                fastlane.remember(mode, text, outcome["scripts"])  # the next identical request replays
+            events.put((cancelled, "timing", f"{time.monotonic() - started:.1f}s"))
+            events.put((cancelled, "done", outcome["text"]))
+        else:
+            events.put((cancelled, "failed", "Stopped" if cancelled.is_set() else outcome["text"]))
+            session.stop()
+    except OSError as exc:
+        events.put((cancelled, "failed", str(exc)))
+    finally:
+        events.put((cancelled, "ended", ""))
+
+
+def run_task_cold(events, cancelled, mode, text, model="default"):
+    """One-shot run with a fresh Claude Code process (kept for comparison and as a fallback)."""
     try:
         command = claude_command(prompt_for(mode, text), model)
     except FileNotFoundError as exc:

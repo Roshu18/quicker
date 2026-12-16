@@ -102,6 +102,23 @@ def click_at(x: int, y: int, button: str = "left", count: int = 1) -> None:
     send_inputs([mouse_event(flag) for _ in range(count) for flag in (down, up)], (x,y))
 
 
+def drag_path(points: list[tuple[int, int]], step: int = 6) -> None:
+    """Hold the left button and move through screen points, then release."""
+    move_to(*points[0])
+    send_inputs([mouse_event(MOUSEEVENTF_LEFTDOWN)], points[0])
+    try:
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            pieces = max(1, max(abs(x2 - x1), abs(y2 - y1)) // step)
+            for i in range(1, pieces + 1):
+                control.check()
+                if not user32.SetCursorPos(round(x1 + (x2 - x1) * i / pieces), round(y1 + (y2 - y1) * i / pieces)):
+                    raise ctypes.WinError()
+                control.sleep(.004)
+    finally:
+        # Always release, even when stopped mid-stroke.
+        user32.SendInput(1, (Input * 1)(mouse_event(MOUSEEVENTF_LEFTUP)), ctypes.sizeof(Input))
+
+
 def scroll_wheel(notches: int) -> None:
     send_inputs([mouse_event(MOUSEEVENTF_WHEEL, notches * WHEEL_STEP)])
 
@@ -115,11 +132,35 @@ def type_text(text: str) -> None:
         send_text(text[index:index+chunk])
 
 
+SHIFT_KEY = 0x10
+
+
+def keyboard_events(character: str) -> list[Input] | None:
+    """Real key presses for characters on the keyboard layout. Web apps such as typing tests
+    ignore Unicode packets (VK_PACKET) because their keydown has no usable key code."""
+    if len(character) != 1 or not (" " <= character <= "~"):
+        return None
+    scan = user32.VkKeyScanW(ord(character))
+    if scan == -1 or scan & 0x0600:  # not on this layout, or needs Ctrl/Alt
+        return None
+    virtual_key, shift = scan & 0xFF, bool(scan & 0x0100)
+    events = [key_event(SHIFT_KEY, 0, 0)] if shift else []
+    events += [key_event(virtual_key, 0, 0), key_event(virtual_key, 0, KEYEVENTF_KEYUP)]
+    if shift:
+        events.append(key_event(SHIFT_KEY, 0, KEYEVENTF_KEYUP))
+    return events
+
+
 def send_text(text):
     events: list[Input] = []
-    for code_unit in utf16_code_units(text):
-        events.append(key_event(0, code_unit, KEYEVENTF_UNICODE))
-        events.append(key_event(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+    for character in text:
+        real = keyboard_events(character)
+        if real:
+            events += real
+            continue
+        for code_unit in utf16_code_units(character):
+            events.append(key_event(0, code_unit, KEYEVENTF_UNICODE))
+            events.append(key_event(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
     if events:
         send_inputs(events)
 

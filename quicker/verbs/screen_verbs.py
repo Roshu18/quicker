@@ -1,3 +1,4 @@
+import re
 import time
 
 from comtypes import COMError
@@ -10,6 +11,10 @@ from quicker.verbs.vision_verbs import observe_text, viewed_region, wait_until_s
 
 WAIT_TIMEOUT_SECONDS = 10
 WAIT_POLL_SECONDS = 0.1
+CHANGE_TIMEOUT_SECONDS = 30
+MAX_WAIT_SECONDS = 120
+WAIT_USAGE = ("wait <sec> | wait still | wait win|page|see <text> | wait page change [sec] | "
+              "wait screen change [x y w h] [sec] | wait value <css> ==|!=|has|!has|>|<|>=|<= <value> [sec]")
 SLEEPING_TREE_ELEMENT_COUNT = 12
 CHROMIUM_WINDOW_CLASS = "Chrome_WidgetWin"
 MATCH_PREFERENCE = {"edit": 0, "btn": 1, "combo": 2, "item": 3, "menu": 4, "tab": 5, "link": 6}
@@ -29,11 +34,21 @@ class InputRefused(RuntimeError):
     pass
 
 
-def pinned_handle(session: Session) -> int:
+def pinned_handle(session: Session, for_input: bool = True) -> int:
     handle = session.target_window_handle
+    if handle == -1:
+        # open could not verify its window; never fall through to whatever is in front.
+        raise InputRefused("target closed; use focus <window> or target off")
     if handle and (not windows_desktop.user32.IsWindow(handle) or
                    (session.target_pid and windows_desktop.process_of(handle) != session.target_pid)):
-        raise InputRefused("target closed; use focus <window> or target off")
+        # A closed pin unpins itself, so later commands are not all refused.
+        session.target_window_handle = session.target_pid = 0
+        if for_input:
+            active = windows_desktop.foreground_window()
+            raise InputRefused(f"pinned window {handle} closed, so it was unpinned; nothing sent. Active window is now "
+                               f"[{active.title[:TITLE_LENGTH_IN_NOTES]}] {active.handle}: retry to use it, or focus <window>")
+        session.notes.append(f"(pinned window {handle} closed; unpinned, now using the active window)")
+        return 0
     return handle
 
 
@@ -53,7 +68,7 @@ def target_window(session: Session) -> windows_desktop.DesktopWindow:
 
 
 def observed_window(session: Session) -> windows_desktop.DesktopWindow:
-    if pinned := pinned_handle(session):
+    if pinned := pinned_handle(session, for_input=False):
         return windows_desktop.front_window(pinned)
     return front_of_foreground()
 
@@ -221,13 +236,13 @@ def prepare_keyboard(session: Session, command: Command) -> str:
 
 def type_text(session: Session, command: Command) -> str:
     note = prepare_keyboard(session, command)
-    input_device.type_text(" ".join(command.arguments))
+    input_device.type_text(command.literal_text())
     return note
 
 
 def paste_text(session: Session, command: Command) -> str:
     note = prepare_keyboard(session, command)
-    clipboard.write_clipboard_text(" ".join(command.arguments))
+    clipboard.write_clipboard_text(command.literal_text())
     input_device.press_keys("ctrl+v")
     return note
 
@@ -319,26 +334,68 @@ def scroll(session: Session, command: Command) -> str:
     return ""
 
 
+def drag(session: Session, command: Command) -> str:
+    """drag x1 y1 x2 y2 [...] holds the left button along screen points; '/' starts a new stroke."""
+    from quicker.verbs.browser_verbs import parse_strokes
+
+    target_window(session)
+    strokes = parse_strokes(command.arguments)
+    for stroke in strokes:
+        input_device.drag_path([(round(x), round(y)) for x, y in stroke])
+    return ""
+
+
+def is_number(text: str) -> bool:
+    return text.replace(".", "", 1).isdigit()
+
+
+def wait_seconds(text: str) -> float:
+    return min(MAX_WAIT_SECONDS, float(text))
+
+
+def quoted_timeout(command: Command) -> tuple[tuple[str, ...], float]:
+    """A number after a quoted text is a timeout: wait page "Done" 20. Unquoted, it stays part of the text."""
+    arguments = command.arguments
+    if len(arguments) >= 3 and is_number(arguments[-1]) and re.search(r"[\"']\s+\d+(\.\d+)?\s*$", command.raw_text):
+        return arguments[:-1], wait_seconds(arguments[-1])
+    return arguments, WAIT_TIMEOUT_SECONDS
+
+
 def wait(session: Session, command: Command) -> str:
     if not command.arguments:
-        raise ValueError("wait <seconds> | wait still | wait win|page|see <text>")
-    first = command.arguments[0]
+        raise ValueError(WAIT_USAGE)
+    first, rest = command.arguments[0], command.arguments[1:]
     if first == "still":
-        return wait_until_still(session, command.arguments[1:])
-    if first.replace(".", "", 1).isdigit():
+        return wait_until_still(session, rest)
+    if is_number(first):
         control.sleep(float(first))
         return ""
-    needle = " ".join(command.arguments[1:]).lower()
+    if rest[:1] == ("change",) and first in ("page", "screen"):
+        options = rest[1:]
+        timeout = wait_seconds(options[-1]) if len(options) in (1, 5) and is_number(options[-1]) else CHANGE_TIMEOUT_SECONDS
+        if first == "page":
+            return f"page changed {session.browser.wait_change(timeout):.0f}ms"
+        region = viewed_region(session, options[:4] if len(options) >= 4 else ())
+        waited, box = session.screen_vision.wait_change(region, timeout)
+        return f"screen changed {waited:.0f}ms; zoom {' '.join(map(str, box))}"
+    if first == "value":
+        if len(rest) not in (3, 4) or (len(rest) == 4 and not is_number(rest[3])):
+            raise ValueError(WAIT_USAGE)
+        timeout = wait_seconds(rest[3]) if len(rest) == 4 else WAIT_TIMEOUT_SECONDS
+        value = session.browser.wait_value(rest[0], rest[1], rest[2], timeout)
+        return f"{rest[0]} = {value[:80]}"
+    arguments, timeout = quoted_timeout(command)
+    needle = " ".join(arguments[1:]).lower()
     if first == "page" and needle:
-        session.browser.wait_text(needle, WAIT_TIMEOUT_SECONDS)
+        session.browser.wait_text(needle, timeout)
         return ""
     probes = {
         "win": lambda: any(needle in window.title.lower() for window in windows_desktop.list_windows_with_dialogs()),
         "see": lambda: any(needle in element.description.lower() for element in session.desktop_ui.observe_window(target_window(session).handle)),
     }
     if first not in probes:
-        raise ValueError(f"wait kind must be: {' '.join(probes)}")
-    return poll_until(probes[first], f"{first} {needle!r}")
+        raise ValueError(WAIT_USAGE)
+    return poll_until(probes[first], f"{first} {needle!r}", timeout)
 
 
 def probe_safely(probe) -> bool:
@@ -348,8 +405,8 @@ def probe_safely(probe) -> bool:
         return False
 
 
-def poll_until(probe, description: str) -> str:
-    deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
+def poll_until(probe, description: str, timeout: float = WAIT_TIMEOUT_SECONDS) -> str:
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if probe_safely(probe):
             return ""
@@ -360,5 +417,5 @@ def poll_until(probe, description: str) -> str:
 VERBS = {
     "see": see_desktop, "see!": see_desktop, "click": click, "rclick": click, "dclick": click,
     "fill": fill, "value": read_value, "type": type_text, "paste": paste_text, "key": press_key, "scroll": scroll, "wait": wait,
-    "type!": type_text, "paste!": paste_text, "key!": press_key, "filepick": pick_file,
+    "type!": type_text, "paste!": paste_text, "key!": press_key, "filepick": pick_file, "drag": drag,
 }

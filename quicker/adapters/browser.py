@@ -22,6 +22,8 @@ LOAD_TIMEOUT_SECONDS = 15
 CALL_TIMEOUT_SECONDS = 20
 POLL_INTERVAL_SECONDS = 0.05
 PROBE_TIMEOUT_SECONDS = 3
+# One retry after a page re-renders or scrolls under the element; it never picks another element.
+ELEMENT_RETRY_SECONDS = 0.2
 PAGE_TARGET_TYPES = ("page", "webview")
 DEVTOOLS_URL_PREFIX = "devtools://"
 # First-change and quiet times in milliseconds. Observe before dispatch so
@@ -44,17 +46,38 @@ SETTLE_SCRIPT = """([first, quiet]) => new Promise(resolve => {
   }
   check();
 })"""
-WAIT_TEXT = """needle => new Promise(resolve => {
+# One page-side change counter per document: a MutationObserver plus input/change events (typing changes a
+# field's value without a DOM mutation). A waiting call registers a test that runs on every change, so it
+# resolves within one microtask of the change instead of on the next poll. Each call waits at most `ms`, so the
+# daemon can check Stop between calls; the counter keeps changes that happen between two calls.
+WATCH_SCRIPT = """([test, ms]) => new Promise(resolve => {
+  const w = window.__quickerWatch ||= (() => {
+    const w = {n: 0, id: Math.random().toString(36).slice(2), waiters: new Set()};
+    const bump = () => { w.n++; for (const f of [...w.waiters]) f(); };
+    new MutationObserver(bump).observe(document, {subtree:true,childList:true,attributes:true,characterData:true});
+    for (const type of ['input', 'change']) document.addEventListener(type, bump, true);
+    return w;
+  })();
+  const check = () => { try { return test(w); } catch (e) { return null; } };
   let timer;
-  const observer = new MutationObserver(check);
-  function finish(found) { clearTimeout(timer); observer.disconnect(); resolve(found); }
-  function check() {
-    if (document.body?.innerText.toLowerCase().includes(needle)) finish(true);
-  }
-  observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
-  timer = setTimeout(() => finish(false), 200);
-  check();
+  const poke = () => { const value = check(); if (value) finish(value); };
+  function finish(value) { clearTimeout(timer); w.waiters.delete(poke); resolve(value); }
+  const first = check();
+  if (first) return resolve(first);
+  w.waiters.add(poke);
+  timer = setTimeout(() => finish(null), ms);
 })"""
+WAIT_CHUNK_MS = 100
+# Reads an element's value (or text) for wait value; never a password field.
+READ_FIELD = ("(s => { const e = document.querySelector(s); if (!e || e.type === 'password') return null;"
+              " return String(e.value ?? e.innerText ?? e.textContent ?? ''); })")
+VALUE_TESTS = {
+    "==": "a.trim().toLowerCase() === b.trim().toLowerCase()",
+    "!=": "a.trim().toLowerCase() !== b.trim().toLowerCase()",
+    "has": "a.toLowerCase().includes(b.toLowerCase())",
+    "!has": "!a.toLowerCase().includes(b.toLowerCase())",
+    ">": "num(a) > num(b)", "<": "num(a) < num(b)", ">=": "num(a) >= num(b)", "<=": "num(a) <= num(b)",
+}
 SNAPSHOT_SCRIPT = (Path(__file__).parent / "page_snapshot.js").read_text(encoding="utf-8")
 
 
@@ -159,7 +182,25 @@ class Browser:
 
     def go_to(self, url: str) -> str:
         url = url if "://" in url or url.startswith("about:") else "https://" + url
-        result = self.call("Page.navigate", {"url": url})
+        try:
+            result = self.call("Page.navigate", {"url": url})
+        except BrowserError as error:
+            if "lost its response" not in str(error):
+                raise
+            # A cross-site navigation can drop the DevTools socket (Chrome swaps the page's process)
+            # while the page itself loads fine. Reconnect and check where the tab actually is.
+            result = {}
+            deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
+            while True:
+                try:
+                    self.wait_until_loaded()
+                    if same_site(self.evaluate("location.href") or "", url):
+                        break
+                except (BrowserError, OSError, websocket.WebSocketException):
+                    self.connection = None
+                if time.monotonic() > deadline:
+                    raise BrowserError("navigation did not reach the page; inspect page before retrying") from error
+                control.sleep(POLL_INTERVAL_SECONDS * 4)
         if result.get("errorText"):
             raise BrowserError(result["errorText"])
         self.wait_until_loaded()
@@ -188,17 +229,54 @@ class Browser:
             self.wait_until_loaded()
 
     def wait_text(self, needle: str, timeout=10) -> None:
+        test = f"() => document.body?.innerText.toLowerCase().includes({json.dumps(needle.lower())})"
+        if not self.wait_until(test, timeout):
+            raise TimeoutError(f"page did not show {needle!r}")
+
+    def wait_until(self, test: str, timeout: float):
+        """Wait until the page-side `test(watch)` returns a truthy value, woken by DOM changes (not polling).
+
+        Returns that value, or None after the timeout. Stop is checked at least every WAIT_CHUNK_MS."""
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             control.check()
+            left = deadline - time.monotonic()
+            chunk = max(1, min(WAIT_CHUNK_MS, round(left * 1000)))
             try:
-                if self.evaluate(f"({WAIT_TEXT})({json.dumps(needle.lower())})"):
-                    return
+                value = self.evaluate(f"({WATCH_SCRIPT})([{test}, {chunk}])")
+                if value:
+                    return value
             except BrowserError as error:
-                if "context" not in str(error).lower():
+                # The document can be replaced while a navigation commits; the next call sees the new one.
+                if not any(word in str(error).lower() for word in ("context", "navigated", "closed")):
                     raise
                 control.sleep(.025)
-        raise TimeoutError(f"page did not show {needle!r}")
+            if time.monotonic() >= deadline:
+                return None
+
+    def wait_change(self, timeout: float):
+        """Wait for the next DOM change (or input/change event, or a new document). Returns milliseconds waited."""
+        started = time.monotonic()
+        baseline = self.wait_until("w => [w.n, w.id]", 1)
+        if not baseline:
+            raise BrowserError("page not reachable; check it with page")
+        count, document = baseline
+        test = f"w => (w.id !== {json.dumps(document)} || w.n > {int(count)}) && [w.n, w.id]"
+        if not self.wait_until(test, timeout):
+            raise TimeoutError("page did not change")
+        return (time.monotonic() - started) * 1000
+
+    def wait_value(self, selector: str, operator: str, expected: str, timeout: float) -> str:
+        """Wait until an element's value or text compares true with `expected`. Returns the value seen."""
+        if operator not in VALUE_TESTS:
+            raise ValueError("wait value <css> " + "|".join(VALUE_TESTS) + " <value>")
+        test = (f"() => {{ const a = {READ_FIELD}({json.dumps(selector)}), b = {json.dumps(expected)};"
+                " const num = t => parseFloat(String(t).replace(/[^0-9.+-]/g, ''));"
+                f" return a !== null && ({VALUE_TESTS[operator]}) && [a]; }}")
+        found = self.wait_until(test, timeout)
+        if not found:
+            raise TimeoutError(f"{selector} did not reach {operator} {expected!r}")
+        return found[0]
 
     def read_value(self, dom_id):
         expr = "(el => el && el.type !== 'password' ? (el.value ?? el.innerText) : null)"
@@ -217,22 +295,111 @@ class Browser:
         result = self.evaluate(expression)
         if result or not self.evaluate("document.hidden"):
             return result
-        self.call("Page.bringToFront")
-        deadline = time.monotonic() + 1.5
-        while self.evaluate("document.hidden") and time.monotonic() < deadline:
-            control.sleep(.05)
+        self.make_rendered()
         return self.evaluate(expression)
 
-    def click_element(self, dom_id: str) -> None:
-        center = self.evaluate_visible(f"window.__quickerCenter && __quickerCenter({json.dumps(dom_id)})")
-        if not center:
+    def make_rendered(self) -> bool:
+        """Chrome stops drawing hidden pages (minimized window or background tab). Bring the tab to the
+        front and un-minimize its window; True once the page is visible again."""
+        self.call("Page.bringToFront")
+        if self.wait_rendered(0.6):
+            return True
+        try:
+            window = self.call("Browser.getWindowForTarget")["windowId"]
+            self.call("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
+        except (BrowserError, KeyError):
+            return False
+        return self.wait_rendered(1.5)
+
+    def wait_rendered(self, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while self.evaluate("document.hidden"):
+            if time.monotonic() > deadline:
+                return False
+            control.sleep(.05)
+        return True
+
+    def resolve_element(self, function: str, dom_id: str):
+        """Run __quickerCenter/__quickerClear; if it fails, let layout settle and retry once on the same node.
+
+        __quickerFind only returns the node recorded for this ref, still connected, with the same name and role,
+        so the retry can only reach the element the model saw. It scrolls it to the middle of the view."""
+        call = f"window.{function} && {function}({json.dumps(dom_id)}"
+        result = self.evaluate_visible(call + ")")
+        if not result:
+            control.sleep(ELEMENT_RETRY_SECONDS)
+            result = self.evaluate(call + ", 'center')")
+        if not result:
             raise BrowserError("element missing, changed, disabled or covered; inspect page again")
+        return result
+
+    def click_element(self, dom_id: str) -> None:
+        center = self.resolve_element("__quickerCenter", dom_id)
         for event_type in ("mousePressed", "mouseReleased"):
             self.call("Input.dispatchMouseEvent", {"type": event_type, "x": center[0], "y": center[1], "button": "left", "clickCount": 1})
 
+    def capture_element(self, selector: str, path, width: int = 480) -> tuple[int, int]:
+        """Save a JPEG of one element straight from Chrome. Works while the window is covered."""
+        import base64
+
+        box = self.evaluate_visible(
+            "(s => { const e = document.querySelector(s); if (!e) return null;"
+            " const b = e.getBoundingClientRect(); return [b.left + scrollX, b.top + scrollY, b.width, b.height]; })"
+            f"({json.dumps(selector)})"
+        )
+        if not box or box[2] < 1 or box[3] < 1:
+            raise BrowserError(f"nothing visible matches {selector!r}")
+        # A hidden page produces no frames, so captureScreenshot would hang until the call times out.
+        if self.evaluate("document.hidden") and not self.make_rendered():
+            raise BrowserError("the page is hidden (window minimized?); restore Quicker's Chrome window and retry")
+        scale = min(1.0, width / box[2])
+        shot = self.call("Page.captureScreenshot", {
+            "format": "jpeg", "quality": 70, "captureBeyondViewport": True,
+            "clip": {"x": box[0], "y": box[1], "width": box[2], "height": box[3], "scale": scale},
+        })
+        path.write_bytes(base64.b64decode(shot["data"]))
+        return round(box[2] * scale), round(box[3] * scale)
+
+    def draw(self, selector: str, strokes: list[list[tuple[float, float]]], step: float = 6.0) -> int:
+        """Draw strokes on an element. Points are 0..1000 across its width and height.
+
+        Uses DevTools mouse events, so it works while the window is covered by other windows."""
+        box = self.evaluate_visible(
+            "(s => { const e = document.querySelector(s); if (!e) return null;"
+            " e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});"
+            " const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })"
+            f"({json.dumps(selector)})"
+        )
+        if not box:
+            raise BrowserError(f"nothing matches {selector!r}")
+        left, top, width, height = box
+
+        def to_page(point):
+            x, y = (min(1000.0, max(0.0, value)) for value in point)
+            return left + x * width / 1000, top + y * height / 1000
+
+        def mouse(kind, x, y, buttons):
+            self.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left",
+                                                   "buttons": buttons, "clickCount": 1 if kind != "mouseMoved" else 0})
+
+        events = 0
+        for stroke in strokes:
+            control.check()
+            points = [to_page(point) for point in stroke]
+            mouse("mouseMoved", *points[0], 0)
+            mouse("mousePressed", *points[0], 1)
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                # Fill long segments in so apps that sample pointer moves draw solid lines.
+                pieces = max(1, int(max(abs(x2 - x1), abs(y2 - y1)) // step))
+                for i in range(1, pieces + 1):
+                    mouse("mouseMoved", x1 + (x2 - x1) * i / pieces, y1 + (y2 - y1) * i / pieces, 1)
+                    events += 1
+            mouse("mouseReleased", *points[-1], 0)
+            events += 3
+        return events
+
     def fill_element(self, dom_id: str, text: str) -> None:
-        if not self.evaluate_visible(f"window.__quickerClear && __quickerClear({json.dumps(dom_id)})"):
-            raise BrowserError("element missing, changed, disabled or covered; inspect page again")
+        self.resolve_element("__quickerClear", dom_id)
         self.call("Input.insertText", {"text": text})
 
     def insert_text(self, text: str) -> None:
@@ -289,10 +456,31 @@ def probe_page(socket_url: str) -> tuple[str, bool]:
         connection.close()
 
 
+def same_site(current: str, wanted: str) -> bool:
+    from urllib.parse import urlparse
+
+    a, b = urlparse(current), urlparse(wanted)
+    if b.scheme in ("file", "about", "data"):
+        return current.startswith(wanted[:40])
+    host = lambda h: (h or "").lower().removeprefix("www.")
+    return bool(a.netloc) and host(a.netloc) == host(b.netloc)
+
+
 def launch_browser() -> None:
     executable = next((path for path in BROWSER_CANDIDATES if path.exists()), None)
     if executable is None:
         raise BrowserError("Chrome or Edge not found")
     PROFILE_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    subprocess.Popen([str(executable), f"--remote-debugging-port={DEBUGGING_PORT}", f"--user-data-dir={PROFILE_DIRECTORY}",
-                      "--no-first-run", "--no-default-browser-check", "about:blank"])
+    subprocess.Popen([str(executable), *LAUNCH_FLAGS, f"--remote-debugging-port={DEBUGGING_PORT}",
+                      f"--user-data-dir={PROFILE_DIRECTORY}", "about:blank"])
+
+
+# Quicker's Chrome often sits behind the AI client's window. Without these, Chrome marks a covered
+# window's pages hidden, stops painting them and throttles their timers, so clicks are refused.
+LAUNCH_FLAGS = (
+    "--no-first-run", "--no-default-browser-check",
+    "--disable-features=CalculateNativeWinOcclusion",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+)

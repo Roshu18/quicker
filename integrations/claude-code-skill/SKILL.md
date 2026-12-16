@@ -21,6 +21,7 @@ In Git Bash use `python "$LOCALAPPDATA/Programs/Quicker/q.py" "<commands>"`. For
 4. **Call app APIs before the GUI.** Use `apis <words>` and `members <ProgID>`, then `py <<END ... com("Excel.Application") ... END`. Next use `press`/`set` (no mouse). Use clicks last.
 5. **Hidden or missing controls.** In Electron apps (Canva, VS Code, Slack) use `attach <window>` for their DOM. Use `boxes` for UIs drawn on a canvas, and `reveal "<text>"` for items scrolled away in long lists.
 6. Read deltas this way: `+` is new or changed, `-` is removed refs, `=` is unchanged.
+7. **Live tasks: wait for events, do not poll.** `wait page change`, `wait page "<text>" 30`, `wait value <css> >= 10` and `wait screen change [x y w h]` return as soon as the change happens. For many fast steps (games, repeated reactions), write a `reflex` once and `reflex run` it, so each step runs locally instead of costing a model turn. Over MCP, images come back inline in the same reply.
 
 ## Dialogs
 

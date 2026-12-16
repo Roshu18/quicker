@@ -46,7 +46,9 @@ def observe_text(session: Session, region: ScreenRegion) -> list[ObservedElement
 
 def draw_marks(session: Session, command: Command) -> str:
     region = viewed_region(session, command.arguments)
-    window = windows_desktop.bring_target_forward(session.target_window_handle) if session.target_window_handle else windows_desktop.foreground_window()
+    # Same guard as viewed_region: focusing a closed pin would send a wake-up key to whatever window is in front.
+    pinned = session.target_window_handle
+    window = windows_desktop.bring_target_forward(pinned) if pinned and windows_desktop.user32.IsWindow(pinned) else windows_desktop.foreground_window()
     session.desktop_snapshots.observe(session.desktop_ui.observe_window(window.handle), wants_full=True)
     points = {ref: (point.x, point.y) for ref, point in session.desktop_snapshots.previous.targets_by_ref.items()}
     return session.screen_vision.mark(region, points)

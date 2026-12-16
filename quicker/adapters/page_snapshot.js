@@ -22,11 +22,12 @@
     clearTimeout(state.cleanup);
     state.cleanup = setTimeout(() => state.observer.disconnect(), 3000);
   };
-  window.__quickerCenter = id => {
+  // block 'center' is the retry: it clears sticky headers that cover an element scrolled to an edge.
+  window.__quickerCenter = (id, block = 'nearest') => {
     const element = window.__quickerFind(id);
     if (!element || document.hidden || element.matches(':disabled') ||
         element.closest('[inert],[aria-disabled="true"]')) return null;
-    element.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    element.scrollIntoView({block,inline:'nearest',behavior:'instant'});
     const box = element.getBoundingClientRect();
     const x = (Math.max(0,box.left)+Math.min(innerWidth,box.right))/2;
     const y = (Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2;
@@ -35,10 +36,10 @@
     window.__quickerBegin();
     return [x,y];
   };
-  window.__quickerClear = id => {
+  window.__quickerClear = (id, block) => {
     const element = window.__quickerFind(id);
     if (!element || element.readOnly || !(element.matches('textarea,input') || element.isContentEditable)
-        || !window.__quickerCenter(id)) return false;
+        || !window.__quickerCenter(id, block)) return false;
     element.focus({preventScroll:true});
     if (document.activeElement !== element) return false;
     if (element.isContentEditable) {

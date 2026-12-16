@@ -43,8 +43,47 @@ def press_browser_key(session: Session, command: Command) -> str:
 
 
 def type_into_page(session: Session, command: Command) -> str:
-    session.browser.insert_text(" ".join(command.arguments))
+    session.browser.insert_text(command.literal_text())
     return ""
+
+
+def parse_strokes(tokens) -> list[list[tuple[float, float]]]:
+    """'x y x y / x y x y' -> strokes of points. '/' lifts the pen. One point makes a dot."""
+    strokes, current = [], []
+    for token in list(tokens) + ["/"]:
+        if token == "/":
+            numbers = current
+            if numbers:
+                if len(numbers) % 2:
+                    raise ValueError("each point needs x and y")
+                points = [(numbers[i], numbers[i + 1]) for i in range(0, len(numbers), 2)]
+                strokes.append(points if len(points) > 1 else points * 2)
+            current = []
+            continue
+        for part in token.replace(",", " ").split():
+            current.append(float(part))
+    if not strokes:
+        raise ValueError("give points: x y x y / x y ...")
+    return strokes
+
+
+def draw_on_page(session: Session, command: Command) -> str:
+    if len(command.arguments) < 3:
+        raise ValueError('wdraw <css selector> x y x y [/ x y ...]  (0-1000 across the element)')
+    selector, strokes = command.arguments[0], parse_strokes(command.arguments[1:])
+    session.browser.draw(selector, strokes)
+    return f"drew {len(strokes)} stroke{'s' * (len(strokes) != 1)}"
+
+
+def capture_page_element(session: Session, command: Command) -> str:
+    if not command.arguments:
+        raise ValueError("wshot <css selector> [width]")
+    folder = control.HOME / "screens"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "element.jpg"
+    width = int(command.arguments[1]) if len(command.arguments) > 1 else 480
+    w, h = session.browser.capture_element(command.arguments[0], path, width)
+    return f"{path} {w}x{h} ~{max(1, w * h // 750)}tok"
 
 
 def go_back(session: Session, _: Command) -> str:
@@ -90,5 +129,5 @@ def detach_from_app(session: Session, _: Command) -> str:
 
 VERBS = {"attach": attach_to_app, "detach": detach_from_app, 
     "web": go_to_url, "page": see_page, "page!": see_page, "text": read_page_text, "js": run_javascript,
-    "wkey": press_browser_key, "wtype": type_into_page, "back": go_back,
+    "wkey": press_browser_key, "wtype": type_into_page, "back": go_back, "wdraw": draw_on_page, "wshot": capture_page_element,
 }

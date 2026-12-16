@@ -18,6 +18,14 @@ class Command:
     def rest_after_verb(self) -> str:
         return self.raw_text[len(self.verb):].strip()
 
+    def literal_text(self) -> str:
+        """Text after the verb with its spacing kept; quotes are removed only when they wrap all of it."""
+        text = self.raw_text[len(self.verb):].lstrip()
+        quoted = text.strip()
+        if len(quoted) >= 2 and quoted[0] in QUOTE_CHARACTERS and quoted.find(quoted[0], 1) == len(quoted) - 1:
+            return quoted[1:-1]
+        return text
+
 
 class ScriptSyntaxError(ValueError):
     pass
@@ -66,7 +74,8 @@ def split_commands(script: str) -> list[str]:
     if open_quote:
         raise ScriptSyntaxError(f"unclosed quote {open_quote}")
     pieces.append("".join(current))
-    return [piece.strip() for piece in pieces if piece.strip()]
+    # Keep trailing spaces: type and paste send them (type "hello " and type hello ; both end in a space).
+    return [piece.lstrip().rstrip("\r\n") for piece in pieces if piece.strip()]
 
 
 def track_quote(open_quote: str, character: str) -> str:

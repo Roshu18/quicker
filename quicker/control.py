@@ -74,11 +74,19 @@ def begin():
     local.generation = generation()
     local.options = preferences()
     local.expected = None
+    local.deadline = None
+    local.reflex = None
+
+
+class TimeLimit(TimeoutError):
+    """A reflex ran past its time limit. Every wait and input check raises it, like Stop."""
 
 
 def check():
     if hasattr(local, "generation") and local.generation != generation():
         raise InterruptedError("stopped by user")
+    if getattr(local, "deadline", None) and time.monotonic() > local.deadline:
+        raise TimeLimit("reflex time limit reached")
 
 
 def sleep(seconds):

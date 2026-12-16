@@ -13,15 +13,17 @@ PREFS = HOME / "preferences.json"
 SIGNAL = HOME / "stop"
 ACTIVE = r"Local\QuickerBatchActive"
 DEFAULTS = dict(
-    speed="balanced", pointer="instant", turns=12, ink="#F5F5F5", paper="#232326", destination="Any AI",
-    review="ask",
+    speed="balanced", pointer="instant", turns=12, ink="#F5F5F5", paper="#232326", destination="Claude Code",
+    review="ask", model="default",
 )
 CHOICES = dict(
     speed=("deliberate", "balanced", "fast"),
     pointer=("instant", "smooth", "slow"),
     # "always" skips review prompts. Only the user sets it (review card or panel); scripts cannot.
     review=("ask", "always"),
-    destination=("Any AI", "ChatGPT", "Gemini", "Copilot", "Perplexity", "Claude", "Claude Desktop"),
+    # "Claude Code" runs the task on this PC right away; the others hand the prompt to a chat.
+    destination=("Any AI", "Claude Code", "ChatGPT", "Gemini", "Copilot", "Perplexity", "Claude", "Claude Desktop"),
+    model=("default", "haiku", "sonnet", "opus"),
 )
 local = threading.local()
 last_activity = 0.0

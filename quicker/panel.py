@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
 )
 from quicker import control, meter
-from quicker.assistant import listen, handoff, mcp_config
+from quicker.assistant import listen, handoff, mcp_config, run_task
 from quicker.panel_art import Action, QSS, icon
 
 USER = ctypes.windll.user32
@@ -313,7 +313,9 @@ class Panel(QWidget):
             btn.setIcon(icon("down", size=15))
             btn.setIconSize(QSize(15, 15))
         self.mode_btn.setFixedHeight(34)
-        self.choose("Ask")
+        self.task = None  # cancellation event of the running Claude Code task
+        self.answered = False
+        self.choose("Auto")
         self.refresh_destination()
         bar.addWidget(self.plus)
         bar.addWidget(self.mode_btn)
@@ -353,6 +355,7 @@ class Panel(QWidget):
             ("speed", "timer", "Action speed"),
             ("pointer", "act", "Pointer motion"),
             ("review", "limit", "Review"),
+            ("model", "ask", "Claude model"),
         ):
             btn = Action("", lambda k=key: self.setting_menu(k), "down", title, "subtle", 15)
             btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -509,10 +512,11 @@ class Panel(QWidget):
         self.mode = mode
         self.mode_btn.setText(mode)
         self.quick.setPlaceholderText(
-            {"Ask": "Ask anything", "Guide": "Guide me", "Act": "Control computer"}[mode]
+            {"Auto": "Ask or do anything", "Ask": "Ask anything", "Guide": "Guide me", "Act": "Control computer"}[mode]
         )
         self.entry.setPlaceholderText(
             {
+                "Auto": "Ask anything, or tell me what to do on your PC",
                 "Ask": "Ask anything",
                 "Guide": "What would you like me to show you?",
                 "Act": "What should I do on your computer?",
@@ -533,6 +537,7 @@ class Panel(QWidget):
             [
                 (desc, m.lower(), lambda v=m: self.choose(v))
                 for m, desc in (
+                    ("Auto", "Answer, or act when needed"),
                     ("Ask", "Ask a question"),
                     ("Guide", "Guide me on screen"),
                     ("Act", "Act on my computer"),
@@ -563,6 +568,8 @@ class Panel(QWidget):
         hint = (
             "Copy for any AI"
             if name == "Any AI"
+            else "Run it now with Claude Code"
+            if name == "Claude Code"
             else ("Open draft in Claude Desktop" if name == "Claude Desktop" else "Copy prompt and open " + name)
         )
         self.send.setAccessibleName(hint)
@@ -600,6 +607,9 @@ class Panel(QWidget):
         if not text or self.mic:
             return
         name = self.opts["destination"]
+        if name == "Claude Code":
+            self.run_here(text)
+            return
         try:
             notice = handoff(name, self.mode, text, self.previous, self.copy, os.startfile)
         except (OSError, ValueError) as exc:
@@ -614,6 +624,30 @@ class Panel(QWidget):
             self.hide_panel()
         else:
             self.entry.setFocus()
+
+    def run_here(self, text):
+        """Run the request with Claude Code on this PC; progress streams back as events."""
+        if self.task:
+            self.info("Already working. Press Stop first.")
+            return
+        self.task = threading.Event()
+        self.answered = False
+        self.previous_text = text
+        self.entry.clear()
+        meter.start()
+        self.info("Starting…", 600)
+        background(run_task, self.events, self.task, self.mode, text, self.opts.get("model", "default"))
+
+    def show_answer(self, text):
+        def run():
+            from q import send_with_autostart
+
+            try:
+                send_with_autostart("answer <<QANSWER\n" + text.replace("\nQANSWER", "\n QANSWER") + "\nQANSWER")
+            except OSError:
+                pass
+
+        background(run)
 
     def info(self, text, seconds=3):
         if self.compact:
@@ -678,6 +712,23 @@ class Panel(QWidget):
                 self.info("Dictation unavailable. Try Win + H in the text field. " + text[:66], 9)
             elif kind == "ended":
                 self.mute()
+        elif self.task is not None and source is self.task:
+            if kind == "step":
+                self.answered = self.answered or text.lower().startswith("answer")
+                self.info(text, 600)
+            elif kind == "thinking":
+                self.info(text, 600)
+            elif kind == "done":
+                meter.finish()
+                # Claude normally replies with Quicker's answer card; show the final text if it did not.
+                if text and not self.answered:
+                    self.show_answer(text)
+                self.info("Done", 4)
+            elif kind == "failed":
+                meter.finish()
+                self.info(text[:150] or "Stopped", 8)
+            elif kind == "ended":
+                self.task = None
 
     def tick(self):
         now = time.monotonic()
@@ -714,7 +765,7 @@ class Panel(QWidget):
         self.refresh_settings()
 
     def refresh_settings(self):
-        for key in ("speed", "pointer", "review"):
+        for key in ("speed", "pointer", "review", "model"):
             self.fields[key].setText(self.opts[key].title())
         for key in ("ink", "paper"):
             self.fields[key].setStyleSheet(
@@ -780,6 +831,8 @@ class Panel(QWidget):
 
     def stop(self):
         self.mute()
+        if self.task:
+            self.task.set()  # ends the Claude Code process as well as Quicker's current batch
         control.stop()
         self.info("Stop requested for Quicker actions")
 

@@ -6,8 +6,9 @@
 
 ### A Skydive-style computer agent for Windows. Open source.
 
-**Press Ctrl + Space, say or type what you want, and your AI does it on your PC.**
-Works with Claude and any other AI client that supports local MCP.
+**Press Ctrl + Space, say or type what you want, press Enter. Claude does it on your PC.**
+"open github" → GitHub opens. "work out 9 × 8 in Calculator" → done, with the answer on screen.
+Works with Claude Code out of the box, and with any AI client that supports local MCP.
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)
@@ -24,7 +25,8 @@ In December 2026, OpenAI launched Skydive: talk to your Mac and ChatGPT operates
 
 Quicker gives Windows users the same idea, free and open:
 
-- <img src="assets/icons/feather.svg" width="16"> **A panel on a hotkey:** Ctrl + Space opens a small bar from any app. Type or dictate, pick a mode, hand it to your AI.
+- <img src="assets/icons/feather.svg" width="16"> **A panel on a hotkey:** Ctrl + Space opens a small bar from any app. Type or dictate, press Enter, and Claude Code runs the task in the background. No chat window, no copy and paste.
+- <img src="assets/icons/bot.svg" width="16"> **Auto mode:** Quicker answers questions and acts when the request needs your PC. Typical tasks finish in about 15 seconds.
 - <img src="assets/icons/layers.svg" width="16"> **Fast by design:** many actions per call, and replies that list only what changed on screen.
 - <img src="assets/icons/delta.svg" width="16"> **Guide mode:** your AI can circle, point at or highlight a control, or write an answer card on top of any app.
 - <img src="assets/icons/shield.svg" width="16"> **You stay in control:** Stop, double Esc, mouse takeover, and a review prompt before sensitive actions.
@@ -45,11 +47,12 @@ after: [Calculator]
 | | Quicker | OpenAI Skydive |
 |---|:---:|:---:|
 | Platform | **Windows 10 / 11** | macOS 26+ |
-| Price | **Free, open source** | ChatGPT Pro or Business Premium |
-| AI | **Any local MCP client** (Claude and others) | ChatGPT only |
-| Hotkey panel | Ctrl + Space | Control + Space |
+| Price | **Quicker is free and open source**; you bring your AI (for example a Claude plan) | ChatGPT Pro or Business Premium |
+| AI | **Claude Code built in, or any local MCP client** | ChatGPT only |
+| Hotkey panel that runs the task | Ctrl + Space, Enter | Control + Space |
 | Voice | Windows dictation (Ctrl + D) | Built in (Command + D) |
-| Modes | Ask / Guide / Act | Guide or act |
+| Modes | Auto / Ask / Guide / Act | Guide or act |
+| Choose the model | Default / Haiku / Sonnet / Opus | Default / Fastest |
 | On-screen pointers, circles, notes | Yes | Yes |
 | Stop, double Esc, mouse takeover | Yes | Yes |
 | Action speed | Deliberate / Balanced / Fast | Deliberate / Balanced / Fast |
@@ -62,7 +65,7 @@ Skydive's live video and its own real-time model are still faster for reacting t
 
 ## <img src="assets/icons/install.svg" width="24" align="top"> Get started
 
-**Needs:** Windows 10 or 11, Python 3.11+, and Chrome or Edge for web commands.
+**Needs:** Windows 10 or 11, Python 3.11+, Chrome or Edge for web commands, and [Claude Code](https://claude.com/claude-code) signed in, for the panel to run tasks itself.
 
 ```bash
 git clone https://github.com/Roshu18/quicker.git
@@ -73,7 +76,9 @@ python q.py help
 
 **Open the panel:** run `quicker_panel.pyw`. After that, **Ctrl + Space** shows or hides it. If that key is taken, Quicker tries Ctrl + Alt + Space. Use the tray icon to bring it back or quit.
 
-**Connect your AI:** in the panel, open **Settings → Connect an AI** and copy the JSON, TOML or VS Code entry into your client's MCP configuration. Or add it by hand:
+That's it. With Claude Code installed, the panel runs tasks itself. It starts Claude Code in the background with **only** the Quicker tool loaded and allowed, so a run can't use your other tools or connectors.
+
+**Use Quicker from your own AI client too:** in the panel, open **Settings → Connect an AI** and copy the JSON, TOML or VS Code entry into your client's MCP configuration. Or add it by hand:
 
 <details open>
 <summary><b>Claude Desktop</b></summary>
@@ -103,12 +108,19 @@ The first call starts a small background service on `127.0.0.1`, protected by a 
 ## <img src="assets/icons/bot.svg" width="24" align="top"> Using the panel
 
 1. Press **Ctrl + Space** and type, or press **Ctrl + D** to dictate.
-2. Pick a mode:
-   - **Ask:** a plain question.
-   - **Guide:** the AI points at what to click, using on-screen drawings.
-   - **Act:** the AI does the work on your desktop.
-3. Pick where it goes: Claude Desktop opens a prefilled chat; any other AI gets the prompt copied to paste.
-4. Watch it work. Press **Stop** or **Esc twice** to cancel. Move your mouse to take over.
+2. Press **Enter**. The panel shows each step as it happens, and the answer appears in a card on screen.
+3. Press **Stop** or **Esc twice** to cancel. Move your mouse to take over.
+
+Modes:
+
+- **Auto** (default): answers questions, and acts when the request needs your PC.
+- **Ask:** a plain answer. It won't touch your apps.
+- **Guide:** points at what to click, using on-screen drawings. It doesn't click.
+- **Act:** does the work on your desktop.
+
+Destinations: **Claude Code** (default) runs the task right away. **Claude Desktop** opens a prefilled chat that you send yourself; Claude shows its standard caution note for chats started from a link. **Any AI**, ChatGPT, Gemini and others get the prompt copied, ready to paste.
+
+Settings let you pick the Claude model (Haiku is fastest), the action speed, the pointer motion and the review mode.
 
 Ask your AI things like *"Use Quicker to circle where I should click"* or *"Use Quicker to write the answer on my screen."*
 
@@ -161,6 +173,7 @@ Run `python q.py help` for the full sheet. Details: [Desktop guide](docs/DESKTOP
 - **Stop anytime:** the Stop button or Esc twice within one second cancels the current batch. Quicker checks between commands, during waits and before input.
 - **You win:** physical mouse or keyboard activity pauses Quicker's input until you have been still for 0.55 s.
 - **Review:** before sending, deleting, overwriting, running code and other sensitive steps, Quicker asks first. Approval unlocks after 3 seconds; no answer in 90 seconds cancels.
+- **Limited runs:** panel tasks run Claude Code with only Quicker loaded and allowed.
 - **Bypass mode:** choose **Allow always** on a review card to stop the prompts. Turn them back on in the panel under **Settings → Review**. Only you can switch this; the AI has no command for it.
 - **Local only:** the service listens on `127.0.0.1` with a token. Watch mode keeps a local cache and does not stream video anywhere.
 - **Action log:** `~/.quicker/actions.jsonl` records command names, outcomes and timings.
@@ -171,7 +184,8 @@ The review step uses rules of thumb. It cannot catch every sensitive action or s
 
 - Windows only for now.
 - No live video feed to the model, unlike Skydive. Watch mode is the closest.
-- Stop cancels Quicker's actions, not your AI's reply. Stop the AI in its own window too.
+- Stop ends panel tasks and Quicker's actions. For a chat in another AI app, stop the AI in its own window too.
+- Each task starts a fresh Claude Code run, so it doesn't remember earlier tasks.
 - Admin windows need Quicker to run as admin.
 - `paste` and some panel destinations replace your clipboard.
 

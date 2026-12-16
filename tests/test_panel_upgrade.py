@@ -81,7 +81,8 @@ class Desktop(unittest.TestCase):
     def test_default_compact_and_expansion(self):
         p = self.panel
         self.assertTrue(p.compact)
-        self.assertEqual(p.destination.text(), "Any AI")
+        self.assertEqual(p.destination.text(), "Claude Code")
+        self.assertEqual(p.mode, "Auto")
         QTest.keyClicks(p.quick, "a")
         self.assertFalse(p.compact)
         self.assertEqual(p.entry.toPlainText(), "a")
@@ -93,6 +94,8 @@ class Desktop(unittest.TestCase):
 
     def test_multiline_and_copy(self):
         p = self.panel
+        p.select_destination("Any AI")
+        p.choose("Ask")
         p.navigate("composer")
         QTest.keyClicks(p.entry, "hello")
         QTest.keyClick(p.entry, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
@@ -115,7 +118,7 @@ class Desktop(unittest.TestCase):
         p.reset()
         self.assertEqual(p.destination.text(), "ChatGPT")
         p.reset()
-        self.assertEqual(p.destination.text(), "Any AI")
+        self.assertEqual(p.destination.text(), "Claude Code")
         self.assertEqual(control.preferences(), control.DEFAULTS)
 
     def test_stale_voice_input_ignored_and_mute_on_hide(self):
